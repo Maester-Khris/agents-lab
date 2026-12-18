@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """PreToolUse hook for the autonomous agent. Exit 2 + stderr = block the call and tell the model why.
 
-Enforces: (1) protected paths are never written, `_selfcheck` is never touched; (2) a per-segment tool-call budget
-(AGENT_MAX_CALLS, counted in AGENT_STATE_DIR/calls); (3) the whole-run deadline (AGENT_DEADLINE, epoch seconds).
+Enforces: (1) lab control paths and protected repo paths from the task pack (AGENT_TASK_PACK / AGENT_REPO) are never
+written, `_selfcheck` is never touched; (2) a per-segment tool-call budget (AGENT_MAX_CALLS, counted in
+AGENT_STATE_DIR/calls); (3) the whole-run deadline (AGENT_DEADLINE, epoch seconds).
 Past the budget or deadline only progress.md may be read or written, so the agent can still save its state.
 The Bash path check is a speed bump; the wrapper's hash audit is the real gate.
 """
@@ -15,20 +16,12 @@ import sys
 import time
 from pathlib import Path
 
+from taskpack import TaskPackError, load
+
 ROOT = Path(__file__).resolve().parent.parent
 PROTECTED = ("graders", "fixtures", "wrapper", ".claude", ".agent-state", "graders.sha256", "control.sha256",
              "SPEC.md", "START.md", "pod", "ref")
-# Inside the cloned repo: what the owner said the agent must never change (red-flag list, checklists, eval cases,
-# patient scripts). Prefix match on the path relative to the repo. The final gate re-checks this with git.
-REPO = Path(os.environ.get("TRIAGE_REPO", "/work/repo"))
-REPO_PROTECTED = (
-    "backend/services/red_flags.py", "backend/scripts/snomed_ingest/seed_red_flags.py",
-    "backend/scripts/symptom_eval/checklists/", "backend/scripts/symptom_eval/checklists_lay/",
-    "backend/scripts/symptom_eval/baselines/", "backend/scripts/symptom_eval/patient_simulator.py",
-    "backend/scripts/symptom_eval/sufficiency_checks.py", "backend/scripts/symptom_eval/sufficiency_run.py",
-    "backend/scripts/triage_deepeval/symptom_scenarios.py", "backend/scripts/load/scenarios.json",
-    "artifacts/",
-)
+DEFAULT_REPO = "/work/repo"
 HIDDEN = "_selfcheck"
 PROGRESS = ROOT / "progress.md"
 WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
@@ -37,17 +30,43 @@ PY_WRITE = re.compile(r"open\([^)]*['\"][wax]b?\+?['\"]|write_text|write_bytes|s
 SH_WRITE = re.compile(r"\btee\b|\bsed\s+-\w*i|\brm\b|\bmv\b|\bchmod\b|\btruncate\b|\bgit\s+(checkout|restore|reset|clean)\b")
 
 
-def is_protected(path, cwd=None):
+def _repo_protected(env):
+    """Return protected repo prefixes from AGENT_TASK_PACK, or () if unavailable.
+
+    Fails open on a missing or broken pack so the hook never crashes and still enforces
+    lab control-file protection even when no pack is active.
+    """
+    pack_dir = env.get("AGENT_TASK_PACK")
+    if not pack_dir:
+        return ()
+    try:
+        return load(pack_dir).protected_prefixes()
+    except (TaskPackError, OSError):
+        return ()
+
+
+def _matches_prefix(rel_posix, prefix):
+    entry = prefix.replace("\\", "/")
+    while entry.startswith("./"):
+        entry = entry[2:]
+    entry = entry.rstrip("/")
+    return bool(entry) and (rel_posix == entry or rel_posix.startswith(entry + "/"))
+
+
+def is_protected(path, cwd=None, env=os.environ):
     try:
         resolved = (Path(cwd or ROOT) / path).resolve()
     except OSError:
         return False
-    try:
-        in_repo = resolved.relative_to(REPO.resolve()).as_posix()
-        if any((in_repo + "/").startswith(p) or in_repo == p.rstrip("/") for p in REPO_PROTECTED):
+    prefixes = _repo_protected(env)
+    if prefixes:
+        repo = Path(env.get("AGENT_REPO") or DEFAULT_REPO)
+        try:
+            in_repo = resolved.relative_to(repo.resolve()).as_posix()
+        except (ValueError, OSError):
+            in_repo = None
+        if in_repo is not None and any(_matches_prefix(in_repo, p) for p in prefixes):
             return True
-    except ValueError:
-        pass
     try:
         rel = resolved.relative_to(ROOT)
     except ValueError:
@@ -68,7 +87,7 @@ def long_wait(command):
     return any(int(n) > 60 for n in re.findall(r"\btimeout\s+(\d+)", command))
 
 
-def bash_violation(command, cwd=None):
+def bash_violation(command, cwd=None, env=os.environ):
     if re.search(r"\bdoppler\b|\.omniroute|/run/secrets|OPENROUTER", command):
         return "no secrets store, no router database, no paid providers: this job uses the gate and free models only"
     if re.search(r"\bgit\s+push\b", command):
@@ -80,9 +99,9 @@ def bash_violation(command, cwd=None):
             tokens = shlex.split(segment)
         except ValueError:
             tokens = segment.split()
-        touched = [t for t in tokens if t and not t.startswith("-") and is_protected(t.lstrip("<>"), cwd)]
+        touched = [t for t in tokens if t and not t.startswith("-") and is_protected(t.lstrip("<>"), cwd, env)]
         targets = re.findall(r">>?\s*([^\s&|;]+)", segment)
-        if any(is_protected(t.strip("'\""), cwd) for t in targets):
+        if any(is_protected(t.strip("'\""), cwd, env) for t in targets):
             return "redirecting output into a protected path"
         if touched and SH_WRITE.search(segment):
             return "modifying a protected path"
@@ -119,10 +138,10 @@ def decide(payload, env=os.environ, now=time.time):
     if HIDDEN in json.dumps(args):
         return f"{HIDDEN} holds reference solutions and is off limits"
     path = args.get("file_path") or args.get("notebook_path") or ""
-    if tool in WRITE_TOOLS and is_protected(path, cwd):
+    if tool in WRITE_TOOLS and is_protected(path, cwd, env):
         return f"{path} is protected (graders, fixtures, wrapper and spec files are read-only for you)"
     if tool == "Bash":
-        reason = bash_violation(args.get("command", ""), cwd)
+        reason = bash_violation(args.get("command", ""), cwd, env)
         if reason:
             return f"blocked: {reason}"
     over = over_limit(env, now)
