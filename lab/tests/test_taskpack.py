@@ -138,3 +138,16 @@ def test_missing_or_malformed_file(tmp_path):
     (tmp_path / "task.json").write_text("{not json")
     with pytest.raises(TaskPackError, match="task.json"):
         load(tmp_path)
+
+
+def test_the_repo_folder_and_git_data_are_not_mountable_files(tmp_path):
+    root = make(tmp_path)
+    (root / "repo/.git").mkdir(parents=True)
+    (root / "repo/.git/config").write_text("x")
+    (root / "repo/app.py").write_text("x")
+    (root / "notes/.git").mkdir(parents=True)
+    (root / "notes/.git/HEAD").write_text("x")
+    (root / "notes/keep.md").write_text("x")
+    names = {p.relative_to(root).as_posix() for p in load(root).mountable_files()}
+    assert "notes/keep.md" in names
+    assert not any(n.startswith("repo/") or "/.git/" in n or n.startswith(".git/") for n in names)

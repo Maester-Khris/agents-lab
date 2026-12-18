@@ -82,6 +82,8 @@ def test_a_model_override_for_an_unknown_lane_fails_when_a_pack_is_given(tmp_pat
 def test_stage_copies_the_pack_but_never_the_hidden_folder(tmp_path):
     root = make_copy(tmp_path)
     pack = make_pack(tmp_path / "pack")
+    from helpers import make_repo
+    make_repo(pack / "repo")
     (root / "job/ref").mkdir()
     out = run_config(root, "stage", str(pack))
     assert out.returncode == 0, out.stdout + out.stderr
@@ -90,7 +92,7 @@ def test_stage_copies_the_pack_but_never_the_hidden_folder(tmp_path):
     assert not (staged / "hidden").exists()
     assert "HIDDEN FINAL CHECK" not in "".join(p.read_text(errors="replace") for p in staged.rglob("*") if p.is_file())
     (pack / "context.md").unlink()
-    assert run_config(root, "stage", str(pack)).returncode == 0
+    assert run_config(root, "stage", str(pack)).returncode == 0, "restaging must replace the earlier copy"
     assert not (staged / "context.md").exists()
 
 
@@ -98,3 +100,28 @@ def test_no_application_specific_words_remain():
     source = (LAB / "host/run_config.py").read_text().lower()
     for word in ("triage", "floor", "nemotron", "simulator", "host_pin", "system_model"):
         assert word not in source
+
+
+def test_stage_delivers_the_repo_as_a_bundle_with_its_base_commit(tmp_path):
+    from helpers import git, make_repo
+    root = make_copy(tmp_path)
+    pack = make_pack(tmp_path / "pack")
+    base = make_repo(pack / "repo")
+    (root / "job/ref").mkdir()
+    out = run_config(root, "stage", str(pack))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert (root / "job/ref/pack/BASE").read_text().strip() == base
+    assert (root / "job/ref/repo.bundle").is_file()
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(root / "job/ref/repo.bundle"), str(clone)], check=True)
+    assert git(clone, "rev-parse", "HEAD") == base
+    # the repo travels only inside the bundle, never as loose files in the staged pack
+    assert not (root / "job/ref/pack/repo").exists()
+
+
+def test_stage_refuses_a_repo_that_is_not_a_git_checkout(tmp_path):
+    root = make_copy(tmp_path)
+    pack = make_pack(tmp_path / "pack")
+    (root / "job/ref").mkdir()
+    out = run_config(root, "stage", str(pack))
+    assert out.returncode == 1 and "repo" in out.stdout + out.stderr

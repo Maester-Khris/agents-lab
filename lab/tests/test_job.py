@@ -1,50 +1,31 @@
-"""The lab job is a copy of the old job with these changes; see the plan, task 6."""
+"""The in-pod job: supervisor, gate, workspace start and job runner, independent of any one application."""
 import json
 import shutil
 import subprocess
 import sys
 
 from conftest import LAB
+from helpers import git, make_repo
 
 JOB = LAB / "job"
-MUSE = "openrouter/meta/muse-ember"
 
 
 def text(rel):
     return (JOB / rel).read_text()
 
 
-def test_job_manifest():
+def test_job_manifest_has_the_launch_placeholders():
     job = text("k8s/60-job.yaml")
     for want in ("name: research-__LANE__", "workspace-__LANE__", '"--hours", "__HOURS__"', '"--advisor-max", "0"',
                  '"--segment-min", "__SEGMENT_MIN__"', '"--max-calls", "__MAX_CALLS__"', "__AGENT_MODEL__"):
         assert want in job, want
-    config = json.loads(text("run.json"))
-    assert config["agent_model"] == MUSE
-    assert config["segment_min"] == 45
-    assert config["max_calls"] == 150
-    assert "ref/a6" not in job and "triage-loop" not in job
-    assert "workspace-rating" in text("k8s/10-storage.yaml")
+    assert "workspace-alpha" not in text("k8s/10-storage.yaml")
 
 
-def test_starting_commit():
-    assert "9a45eb9" in text("pod/init-workspace.sh") and "a6-05" not in text("pod/init-workspace.sh")
-    assert 'BASE = "9a45eb9"' in text("wrapper/check_report.py")
-    assert 'BASE = "9a45eb9"' in text("pod/preflight.py")
-
-
-def test_runner_and_no_advisor():
-    agent = text("pod/pod-agent")
-    assert MUSE in agent and "--effort" in agent
-    for rel in ("pod/rules.md", "START.md", "SPEC.md", "pod/pod-agent"):
+def test_no_advisor_anywhere():
+    for rel in ("pod/rules.md", "START.md", "pod/pod-agent"):
         body = text(rel).lower()
         assert "advisor.py" not in body and "ask-advisor" not in body, rel
-
-
-def test_prompts_name_the_loop():
-    for rel in ("START.md", "pod/rules.md"):
-        for want in ("lab.py", "ledger.py", "inbox", "REPORT.md", "eval_runner.py"):
-            assert want in text(rel), (rel, want)
 
 
 def test_router_limit_is_twenty():
@@ -52,8 +33,9 @@ def test_router_limit_is_twenty():
     assert "limit=20" in text("wrapper/router.py")
 
 
-def test_preflight_runs_one_replay():
-    assert "lab.py" in text("pod/preflight.py") and "dev.jsonl" in text("pod/preflight.py")
+def test_supervisor_preflight_does_not_source_an_application_env_file():
+    source = text("wrapper/run.py")
+    assert "eval-env" not in source and "graders/seal.sh" in source  # graders are optional: only checked if present
 
 
 def check_root(tmp_path, ledger_entries, report=True):
@@ -61,6 +43,7 @@ def check_root(tmp_path, ledger_entries, report=True):
     wrapper = tmp_path / "wrapper"
     wrapper.mkdir(exist_ok=True)
     shutil.copy(JOB / "wrapper" / "check_report.py", wrapper)
+    shutil.copy(JOB / "wrapper" / "taskpack.py", wrapper)
     if report:
         (tmp_path / "REPORT.md").write_text("\n".join(f"## {n}. x" for n in range(1, 8)))
     (tmp_path / "results.jsonl").write_text('{"label": "urgent"}\n')
@@ -108,18 +91,38 @@ def test_done_with_time_left_is_not_the_end(monkeypatch):
     assert not run.early_done("BLOCKED", 90 * 60)
 
 
+def bundle(repo, out):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    git(repo, "bundle", "create", str(out), "--all")
+
+
 def test_every_launch_starts_from_the_base_commit(tmp_path):
-    env = {"PATH": "/usr/bin:/bin", "WORK": str(tmp_path / "work"), "REF": str(JOB / "ref"), "RESULTS": str(tmp_path)}
+    source = tmp_path / "source"
+    base = make_repo(source)
+    ref = tmp_path / "ref"
+    bundle(source, ref / "repo.bundle")
+    (ref / "pack").mkdir()
+    (ref / "pack" / "BASE").write_text(base + "\n")
+    env = {"PATH": "/usr/bin:/bin", "WORK": str(tmp_path / "work"), "REF": str(ref), "RESULTS": str(tmp_path / "out")}
+    (tmp_path / "out").mkdir()
     repo = tmp_path / "work" / "repo"
-    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, check=True).stdout.strip()
-    init = lambda: subprocess.run(["sh", str(JOB / "pod/init-workspace.sh")], env=env, check=True, capture_output=True, timeout=120)
+    init = lambda: subprocess.run(["sh", str(JOB / "pod/init-workspace.sh")], env=env, check=True,
+                                  capture_output=True, timeout=120)
     init()
-    base = git("rev-parse", "HEAD")
-    (repo / "left-over.txt").write_text("x")
-    (repo / "backend/llm/prompts.py").write_text("edited")
-    git("commit", "-qam", "earlier run")
-    (repo / "backend/llm/prompts.py").write_text("not committed")
+    assert git(repo, "rev-parse", "HEAD") == base and git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "tmp/agent-work"
+    (repo / "src/app.py").write_text("edited")
+    git(repo, "commit", "-qam", "earlier run")
+    (repo / "src/app.py").write_text("not committed")
     init()
-    assert git("rev-parse", "HEAD") == base and git("status", "--porcelain") == ""
-    assert "earlier run" in (tmp_path / "earlier-commits.patch").read_text()
-    assert "not committed" in (tmp_path / "earlier-uncommitted.patch").read_text()
+    assert git(repo, "rev-parse", "HEAD") == base and git(repo, "status", "--porcelain") == ""
+    assert "earlier run" in (tmp_path / "out/earlier-commits.patch").read_text()
+    assert "not committed" in (tmp_path / "out/earlier-uncommitted.patch").read_text()
+    assert "origin" not in git(repo, "remote")  # no remote, so no push is possible
+
+
+def test_no_application_words_in_the_pod_runtime():
+    for rel in ("pod/init-workspace.sh", "pod/preflight.py", "pod/Dockerfile", "wrapper/check_report.py",
+                "wrapper/run.py", "pod/plugin/.claude-plugin/plugin.json", "../host/director-login.sh"):
+        body = text(rel).lower()
+        for word in ("triage", "9a45eb9", "red_flags", "symptom", "sufficiency", "nacrs"):
+            assert word not in body, (rel, word)
