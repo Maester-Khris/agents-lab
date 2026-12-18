@@ -125,10 +125,10 @@ def test_hidden_folder_is_never_mountable(tmp_path):
     (root / "hidden").mkdir()
     (root / "hidden" / "bench.py").write_text("secret")
     (root / "notes.md").write_text("ok")
-    (root / "repo").mkdir()
-    (root / "repo" / "app.py").write_text("ok")
+    (root / "docs").mkdir()
+    (root / "docs" / "app.md").write_text("ok")
     names = {p.relative_to(root).as_posix() for p in load(root).mountable_files()}
-    assert "notes.md" in names and "repo/app.py" in names
+    assert "notes.md" in names and "docs/app.md" in names
     assert not any(n == "hidden" or n.startswith("hidden/") for n in names)
 
 
