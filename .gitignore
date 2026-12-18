@@ -10,3 +10,6 @@ results*/
 host/runs/
 host/lab-state/
 .venv/
+lab/job/pod/RUN.md
+lab/job/ref/pack/
+lab/job/results-*/

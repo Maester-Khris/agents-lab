@@ -20,6 +20,8 @@ def make_copy(tmp_path, **override):
     (root / "job/pod").mkdir(parents=True)
     shutil.copy2(LAB / "host/run_config.py", root / "host/run_config.py")
     shutil.copy2(LAB / "job/run.json", root / "job/run.json")
+    (root / "job/wrapper").mkdir(parents=True)
+    shutil.copy2(LAB / "job/wrapper/taskpack.py", root / "job/wrapper/taskpack.py")
     if override:
         config = json.loads((root / "job/run.json").read_text())
         config.update(override)
