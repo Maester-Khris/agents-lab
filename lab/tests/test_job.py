@@ -23,7 +23,7 @@ def test_job_manifest_has_the_launch_placeholders():
 
 
 def test_no_advisor_anywhere():
-    for rel in ("pod/rules.md", "START.md", "pod/pod-agent"):
+    for rel in ("pod/rules.md", "templates/START.md", "templates/SPEC.md", "pod/pod-agent"):
         body = text(rel).lower()
         assert "advisor.py" not in body and "ask-advisor" not in body, rel
 

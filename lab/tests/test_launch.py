@@ -126,6 +126,8 @@ def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=No
     (lab / "job/ref").mkdir(parents=True)
     (lab / "job/wrapper").mkdir(parents=True)
     shutil.copy2(LAB / "job/wrapper/taskpack.py", lab / "job/wrapper/taskpack.py")
+    shutil.copy2(LAB / "job/wrapper/specgen.py", lab / "job/wrapper/specgen.py")
+    shutil.copytree(LAB / "job/templates", lab / "job/templates")
     (lab / "job/run.json").write_text(json.dumps({
         "agent_model": model, "agent_models": models or {}, "segment_min": 20, "max_calls": 400,
         "max_rows_per_hour": 120}))

@@ -13,3 +13,7 @@ host/lab-state/
 lab/job/pod/RUN.md
 lab/job/ref/pack/
 lab/job/results-*/
+lab/job/SPEC.md
+lab/job/START.md
+lab/job/control.sha256
+lab/job/preflight.md

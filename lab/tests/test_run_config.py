@@ -22,6 +22,8 @@ def make_copy(tmp_path, **override):
     shutil.copy2(LAB / "job/run.json", root / "job/run.json")
     (root / "job/wrapper").mkdir(parents=True)
     shutil.copy2(LAB / "job/wrapper/taskpack.py", root / "job/wrapper/taskpack.py")
+    shutil.copy2(LAB / "job/wrapper/specgen.py", root / "job/wrapper/specgen.py")
+    shutil.copytree(LAB / "job/templates", root / "job/templates")
     if override:
         config = json.loads((root / "job/run.json").read_text())
         config.update(override)
@@ -125,3 +127,31 @@ def test_stage_refuses_a_repo_that_is_not_a_git_checkout(tmp_path):
     (root / "job/ref").mkdir()
     out = run_config(root, "stage", str(pack))
     assert out.returncode == 1 and "repo" in out.stdout + out.stderr
+
+
+def test_stage_writes_the_spec_and_start_documents(tmp_path):
+    from helpers import make_repo
+    root = make_copy(tmp_path)
+    pack = make_pack(tmp_path / "pack")
+    make_repo(pack / "repo")
+    (root / "job/ref").mkdir()
+    assert run_config(root, "stage", str(pack)).returncode == 0
+    spec = (root / "job/SPEC.md").read_text()
+    assert "Make the demo service faster." in spec and "$goal" not in spec
+    assert (root / "job/START.md").is_file()
+    assert "HIDDEN FINAL CHECK" not in spec and "hidden/bench.py" not in spec
+
+
+def test_stage_reseals_the_control_files_when_the_supervisor_is_present(tmp_path):
+    from helpers import make_repo
+    root = make_copy(tmp_path)
+    (root / "job/wrapper/run.py").write_text(
+        "import sys, pathlib\npathlib.Path(__file__).parent.parent.joinpath('sealed').write_text(' '.join(sys.argv[1:]))\n")
+    pack = make_pack(tmp_path / "pack")
+    make_repo(pack / "repo")
+    (root / "job/ref").mkdir()
+    assert run_config(root, "stage", str(pack)).returncode == 0
+    assert (root / "job/sealed").read_text() == "init"
+    (root / "job/wrapper/run.py").write_text("import sys\nsys.exit(4)\n")
+    out = run_config(root, "stage", str(pack))
+    assert out.returncode == 1 and "seal" in (out.stdout + out.stderr).lower()
