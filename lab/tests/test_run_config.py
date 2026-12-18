@@ -1,75 +1,98 @@
-"""run.json is the single run configuration; launch refuses when files disagree."""
+"""run.json holds the lab-wide run settings; render writes RUN.md from it; check refuses when they disagree."""
+import json
 import shutil
 import subprocess
 import sys
 
-from conftest import LAB
+import pytest
+
+from conftest import LAB, make_pack
 
 
 def run_config(root, *args):
-    return subprocess.run(
-        [sys.executable, str(root / "host/run_config.py"), *args],
-        capture_output=True, text=True, timeout=60,
-    )
+    return subprocess.run([sys.executable, str(root / "host/run_config.py"), *args],
+                          capture_output=True, text=True, timeout=60)
 
 
-def make_copy(tmp_path):
+def make_copy(tmp_path, **override):
     root = tmp_path / "lab"
     (root / "host").mkdir(parents=True)
+    (root / "job/pod").mkdir(parents=True)
     shutil.copy2(LAB / "host/run_config.py", root / "host/run_config.py")
-    (root / "job/pod/lanes").mkdir(parents=True)
     shutil.copy2(LAB / "job/run.json", root / "job/run.json")
-    shutil.copy2(LAB / "job/pod/eval-env.sh", root / "job/pod/eval-env.sh")
-    shutil.copy2(LAB / "job/SPEC.md", root / "job/SPEC.md")
-    shutil.copy2(LAB / "job/START.md", root / "job/START.md")
-    shutil.copy2(LAB / "job/pod/rules.md", root / "job/pod/rules.md")
-    for lane in (LAB / "job/pod/lanes").glob("*.md"):
-        shutil.copy2(lane, root / "job/pod/lanes" / lane.name)
-    out = run_config(root, "render")
-    assert out.returncode == 0, out.stdout + out.stderr
-    assert out.stdout == ""
+    if override:
+        config = json.loads((root / "job/run.json").read_text())
+        config.update(override)
+        (root / "job/run.json").write_text(json.dumps(config))
     return root
 
 
 def test_real_repo_passes_check_after_render():
-    render = subprocess.run(
-        [sys.executable, str(LAB / "host/run_config.py"), "render"],
-        capture_output=True, text=True, timeout=60,
-    )
-    assert render.returncode == 0, render.stdout + render.stderr
-    assert render.stdout == ""
-    check = subprocess.run(
-        [sys.executable, str(LAB / "host/run_config.py"), "check"],
-        capture_output=True, text=True, timeout=60,
-    )
-    assert check.returncode == 0, check.stdout + check.stderr
-    assert check.stdout == ""
+    for command in ("render", "check"):
+        out = run_config(LAB, command)
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert out.stdout == ""
 
 
-def test_changed_floor_name_fails(tmp_path):
+def test_render_lists_every_setting_and_per_lane_models(tmp_path):
+    root = make_copy(tmp_path, agent_models={"beta": "x/other-model"})
+    assert run_config(root, "render").returncode == 0
+    text = (root / "job/pod/RUN.md").read_text()
+    for key in ("agent_model", "segment_min", "max_calls", "max_rows_per_hour"):
+        assert f"- {key}:" in text
+    assert "beta" in text and "x/other-model" in text
+
+
+@pytest.mark.parametrize("key", ["agent_model", "segment_min", "max_calls", "max_rows_per_hour"])
+def test_missing_setting_fails(tmp_path, key):
     root = make_copy(tmp_path)
-    spec = root / "job/SPEC.md"
-    spec.write_text(spec.read_text() + "\nFloor: floor-other.jsonl\n")
-    out = run_config(root, "check")
-    assert out.returncode == 1
-    assert "floor-other" in out.stdout + out.stderr
+    config = json.loads((root / "job/run.json").read_text())
+    del config[key]
+    (root / "job/run.json").write_text(json.dumps(config))
+    for command in ("render", "check"):
+        out = run_config(root, command)
+        assert out.returncode == 1 and key in out.stdout + out.stderr
 
 
-def test_changed_system_model_fails(tmp_path):
-    root = make_copy(tmp_path)
-    env = root / "job/pod/eval-env.sh"
-    text = env.read_text()
-    assert "openrouter/openai/gpt-oss-120b" in text
-    env.write_text(text.replace("openrouter/openai/gpt-oss-120b", "openrouter/openai/other-model"))
-    out = run_config(root, "check")
-    assert out.returncode == 1
-    assert "SYSTEM_MODEL" in out.stdout + out.stderr
+def test_wrong_types_fail(tmp_path):
+    for bad in ({"segment_min": "20"}, {"max_calls": 0}, {"agent_model": ""}, {"agent_models": ["x"]}):
+        out = run_config(make_copy(tmp_path / str(len(str(bad))), **bad), "check")
+        assert out.returncode == 1, bad
 
 
 def test_stale_run_md_fails(tmp_path):
     root = make_copy(tmp_path)
+    assert run_config(root, "render").returncode == 0
     run_md = root / "job/pod/RUN.md"
     run_md.write_text(run_md.read_text() + "\nstale\n")
     out = run_config(root, "check")
-    assert out.returncode == 1
-    assert "RUN.md" in out.stdout + out.stderr
+    assert out.returncode == 1 and "RUN.md" in out.stdout + out.stderr
+
+
+def test_a_model_override_for_an_unknown_lane_fails_when_a_pack_is_given(tmp_path):
+    root = make_copy(tmp_path, agent_models={"gamma": "x/y"})
+    pack = make_pack(tmp_path / "pack")
+    assert run_config(root, "render").returncode == 0
+    out = run_config(root, "check", "--pack", str(pack))
+    assert out.returncode == 1 and "gamma" in out.stdout + out.stderr
+
+
+def test_stage_copies_the_pack_but_never_the_hidden_folder(tmp_path):
+    root = make_copy(tmp_path)
+    pack = make_pack(tmp_path / "pack")
+    (root / "job/ref").mkdir()
+    out = run_config(root, "stage", str(pack))
+    assert out.returncode == 0, out.stdout + out.stderr
+    staged = root / "job/ref/pack"
+    assert (staged / "task.json").is_file() and (staged / "context.md").is_file()
+    assert not (staged / "hidden").exists()
+    assert "HIDDEN FINAL CHECK" not in "".join(p.read_text(errors="replace") for p in staged.rglob("*") if p.is_file())
+    (pack / "context.md").unlink()
+    assert run_config(root, "stage", str(pack)).returncode == 0
+    assert not (staged / "context.md").exists()
+
+
+def test_no_application_specific_words_remain():
+    source = (LAB / "host/run_config.py").read_text().lower()
+    for word in ("triage", "floor", "nemotron", "simulator", "host_pin", "system_model"):
+        assert word not in source

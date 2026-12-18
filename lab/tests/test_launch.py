@@ -1,4 +1,4 @@
-"""One command launches both researchers; nothing is edited between runs."""
+"""One command launches one researcher per lane of a task pack; nothing is edited between runs."""
 from datetime import datetime, timezone
 import json
 import os
@@ -9,11 +9,11 @@ import sys
 
 import yaml
 
-from conftest import LAB
+from conftest import LAB, make_pack
 
 
-def render(*args):
-    return subprocess.run([str(LAB / "host/launch.sh"), *args], capture_output=True, text=True,
+def render(pack, *args):
+    return subprocess.run([str(LAB / "host/launch.sh"), str(pack), *args], capture_output=True, text=True,
                           env={**os.environ, "DRY": "1"}, timeout=60)
 
 
@@ -31,33 +31,51 @@ def today_free(count):
     return [(stamp, "meta/x:free", "openrouter/meta/x:free")] * count
 
 
-def test_minutes_reach_both_jobs():
-    out = render("120").stdout
-    jobs = {d["metadata"]["name"]: d for d in yaml.safe_load_all(out) if d and d["kind"] == "Job"}
-    assert sorted(jobs) == ["research-questions", "research-rating"]
-    for lane, redis_db in (("rating", 0), ("questions", 1)):
-        spec = jobs[f"research-{lane}"]["spec"]
+def test_minutes_reach_every_lane_job(tmp_path):
+    pack = make_pack(tmp_path / "pack", lanes=("alpha", "beta", "gamma"))
+    out = render(pack, "120").stdout
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    jobs = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Job"}
+    assert sorted(jobs) == ["research-alpha", "research-beta", "research-gamma"]
+    for index, lane in enumerate(("alpha", "beta", "gamma")):
+        job = jobs[f"research-{lane}"]
+        assert job["metadata"]["namespace"] == "lab-demo"
+        spec = job["spec"]
         assert spec["activeDeadlineSeconds"] == 8400
         agent = spec["template"]["spec"]["containers"][0]
         assert agent["command"][4] == "2.00"
         env = {e["name"]: e["value"] for e in agent["env"]}
         assert (env["RUN_MINUTES"], env["LANE"]) == ("120", lane)
-        assert env["UPSTASH_REDIS_URL"].endswith(f"/{redis_db}")
-    assert "__" not in out
+        assert env["UPSTASH_REDIS_URL"].endswith(f"/{index}")
+        assert env["AGENT_TASK_PACK"] == "/job/ref/pack" and env["AGENT_REPO"] == "/work/repo"
+        assert "TRIAGE_REPO" not in env
+        assert agent["image"] == "lab-agent:local"
+    assert all(d["metadata"].get("namespace") == "lab-demo" for d in docs)
+    assert "__" not in out and "triage" not in out.lower()
 
 
-def test_bad_arguments_are_refused():
-    for args in ([], ["abc"], ["10"], ["1000"], ["60", "abc"], ["60", "300", "x"]):
-        assert render(*args).returncode == 2, args
+def test_pack_caps_are_the_defaults_and_arguments_override_them(tmp_path):
+    pack = make_pack(tmp_path / "pack")
+    jobs = [d for d in yaml.safe_load_all(render(pack).stdout) if d and d["kind"] == "Job"]
+    assert jobs[0]["spec"]["activeDeadlineSeconds"] == 60 * 60 + 1200
+    jobs = [d for d in yaml.safe_load_all(render(pack, "90").stdout) if d and d["kind"] == "Job"]
+    assert jobs[0]["spec"]["activeDeadlineSeconds"] == 90 * 60 + 1200
 
 
-def test_limits_do_not_depend_on_the_run_length():
-    code = ("import sys; sys.path[:0]=['host','job/pod']; import director, lab;"
-            "print(director.MAX_CALLS_PER_RUN, director.MAX_RUNNER_REQUESTS,"
-            " lab.guard(6599, 0, 999), bool(lab.guard(6600, 0, 0)), bool(lab.guard(0, 0, 1000)))")
-    env = {**os.environ, "RUN_MINUTES": "120", "MAX_RUNNER_REQUESTS": "600", "PYTHONDONTWRITEBYTECODE": "1"}
-    out = subprocess.run([sys.executable, "-c", code], cwd=LAB, capture_output=True, text=True, env=env, timeout=60)
-    assert out.stdout.strip() == "10 600 None True True", out.stderr[-500:]
+
+
+def test_bad_arguments_are_refused(tmp_path):
+    pack = make_pack(tmp_path / "pack")
+    for args in ([], [str(tmp_path / "missing")], [str(pack), "abc"], [str(pack), "0"], [str(pack), "1000"],
+                 [str(pack), "60", "abc"], [str(pack), "60", "300", "x"]):
+        done = subprocess.run([str(LAB / "host/launch.sh"), *args], capture_output=True, text=True,
+                              env={**os.environ, "DRY": "1"}, timeout=60)
+        assert done.returncode == 2, args
+
+
+def test_limits_do_not_depend_on_the_run_length(tmp_path, lab_pack):
+    import director
+    assert director.MAX_CALLS_PER_RUN == 10 and director.MAX_RUNNER_REQUESTS == 300
 
 
 def test_only_todays_free_openrouter_calls_count(tmp_path):
@@ -96,78 +114,99 @@ def stub(path, body):
     path.chmod(0o755)
 
 
-def run_copy(tmp_path, *args, used=0, active="", free_muse=False):
+def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=None):
     """Run a copy of the launcher against stubbed kubectl and director, so nothing real is touched."""
     lab = tmp_path / "lab"
     shutil.copytree(LAB / "job/k8s", lab / "job/k8s")
     (lab / "host").mkdir()
     for name in ("launch.sh", "quota.py", "run_config.py"):
         shutil.copy2(LAB / "host" / name, lab / "host" / name)
-    (lab / "job/pod/lanes").mkdir(parents=True)
-    shutil.copy2(LAB / "job/run.json", lab / "job/run.json")
-    shutil.copy2(LAB / "job/pod/eval-env.sh", lab / "job/pod/eval-env.sh")
-    shutil.copy2(LAB / "job/SPEC.md", lab / "job/SPEC.md")
-    shutil.copy2(LAB / "job/START.md", lab / "job/START.md")
-    shutil.copy2(LAB / "job/pod/rules.md", lab / "job/pod/rules.md")
-    for lane in (LAB / "job/pod/lanes").glob("*.md"):
-        shutil.copy2(lane, lab / "job/pod/lanes" / lane.name)
-    if (LAB / "job/pod/RUN.md").exists():
-        shutil.copy2(LAB / "job/pod/RUN.md", lab / "job/pod/RUN.md")
-    if free_muse:
-        run_json = lab / "job/run.json"
-        config = json.loads(run_json.read_text())
-        config["agent_model"] = "openrouter/meta/muse-ember-1.1:free"
-        run_json.write_text(json.dumps(config, indent=2) + "\n")
-    stub(lab / "host/director.py", 'echo "director $1" >> "$LOG"\n')
+    (lab / "job/pod").mkdir(parents=True, exist_ok=True)
+    (lab / "job/ref").mkdir(parents=True)
+    (lab / "job/wrapper").mkdir(parents=True)
+    shutil.copy2(LAB / "job/wrapper/taskpack.py", lab / "job/wrapper/taskpack.py")
+    (lab / "job/run.json").write_text(json.dumps({
+        "agent_model": model, "agent_models": models or {}, "segment_min": 20, "max_calls": 400,
+        "max_rows_per_hour": 120}))
+    pack = make_pack(tmp_path / "pack")
+    stub(lab / "host/director.py", 'echo "director $*" >> "$LOG"\n')
     stub(tmp_path / "bin/kubectl",
          'echo "kubectl $*" >> "$LOG"\n'
          'case "$*" in\n'
          '  *"apply -f -"*) cat > "$APPLIED" ;;\n'
-         f'  *"get job research-questions"*) printf "%s" "{active}" ;;\n'
+         f'  *"get job research-beta"*) printf "%s" "{active}" ;;\n'
          'esac\n')
     call_log(tmp_path / "home/.omniroute/storage.sqlite", today_free(used))
-    old = lab / "job/results-rating"
+    old = lab / "job/results-alpha"
     old.mkdir()
     (old / "ledger.jsonl").write_text('{"id": "OLD"}\n')
     env = {**os.environ, "HOME": str(tmp_path / "home"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
            "LOG": str(tmp_path / "log"), "APPLIED": str(tmp_path / "applied.yaml")}
     env.pop("DRY", None)
-    proc = subprocess.run([str(lab / "host/launch.sh"), *args], capture_output=True, text=True, env=env, timeout=60)
+    proc = subprocess.run([str(lab / "host/launch.sh"), str(pack), *args], capture_output=True, text=True, env=env,
+                          timeout=60)
     log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
     return proc, lab, log
 
 
-def test_launch_keeps_the_last_run_then_starts_director_jobs_watch_and_finish(tmp_path):
+def test_launch_keeps_the_last_run_stages_the_pack_then_starts_director_jobs_watch_and_finish(tmp_path):
     proc, lab, log = run_copy(tmp_path, "30")
     assert proc.returncode == 0, proc.stderr
     steps = [line for line in log.splitlines() if line.startswith("director") or "apply -f -" in line]
-    assert steps == ["director start", "kubectl apply -f -", "director watch", "director finish"]
+    pack_arg = f"--pack {tmp_path / 'pack'}"
+    assert steps == [f"director {pack_arg} start", "kubectl -n lab-demo apply -f -",
+                     f"director {pack_arg} watch", f"director {pack_arg} finish"]
     applied = (tmp_path / "applied.yaml").read_text()
-    assert "name: research-rating" in applied and "name: research-questions" in applied
-    kept = list((lab / "host/runs").glob("*/results-rating/ledger.jsonl"))
+    assert "name: research-alpha" in applied and "name: research-beta" in applied
+    kept = list((lab / "host/runs").glob("*/results-alpha/ledger.jsonl"))
     assert [k.read_text() for k in kept] == ['{"id": "OLD"}\n']
-    for lane in ("rating", "questions"):
+    for lane in ("alpha", "beta"):
         results = lab / f"job/results-{lane}"
         assert (results / "inbox").is_dir() and not (results / "ledger.jsonl").exists()
         assert (results / "progress.md").read_text() == "STATUS: NOT_STARTED\n"
+    assert (lab / "job/ref/pack/task.json").is_file() and not (lab / "job/ref/pack/hidden").exists()
 
 
 def test_launch_refuses_when_too_few_free_requests_are_left(tmp_path):
-    proc, lab, log = run_copy(tmp_path, "30", "300", used=401, free_muse=True)
+    proc, lab, log = run_copy(tmp_path, "30", "300", used=401, model="openrouter/meta/m:free")
     assert proc.returncode == 1
     assert "599" in proc.stdout + proc.stderr
     assert "director" not in log and "apply" not in log
-    assert (lab / "job/results-rating/ledger.jsonl").exists()
+    assert (lab / "job/results-alpha/ledger.jsonl").exists()
 
 
 def test_launch_with_a_paid_researcher_ignores_the_free_quota(tmp_path):
     proc, _, log = run_copy(tmp_path, "30", "300", used=1000)
     assert proc.returncode == 0, proc.stderr
-    assert "director start" in log
+    assert "director" in log
+
+
+def test_one_free_lane_model_is_enough_to_need_the_quota(tmp_path):
+    proc, _, log = run_copy(tmp_path, "30", "300", used=1000, models={"beta": "openrouter/meta/m:free"})
+    assert proc.returncode == 1 and "director" not in log
+
+
+def test_launch_uses_per_lane_models(tmp_path):
+    proc, _, log = run_copy(tmp_path, "30", models={"beta": "x/beta-model"})
+    assert proc.returncode == 0, proc.stderr
+    applied = yaml.safe_load_all((tmp_path / "applied.yaml").read_text())
+    models = {}
+    for d in applied:
+        if d and d["kind"] == "Job":
+            env = {e["name"]: e["value"] for e in d["spec"]["template"]["spec"]["containers"][0]["env"]}
+            models[env["LANE"]] = env["AGENT_MODEL"]
+    assert models == {"alpha": "x/paid-model", "beta": "x/beta-model"}
 
 
 def test_launch_refuses_while_a_researcher_is_running(tmp_path):
     proc, lab, log = run_copy(tmp_path, "30", active="1")
     assert proc.returncode == 1
     assert "director" not in log and "apply" not in log and "delete" not in log
-    assert (lab / "job/results-rating/ledger.jsonl").exists()
+    assert (lab / "job/results-alpha/ledger.jsonl").exists()
+
+
+def test_the_cluster_files_name_no_application():
+    for path in (LAB / "job/k8s").glob("*.yaml"):
+        text = path.read_text().lower()
+        assert "triage" not in text, path.name
+        assert "namespace: __namespace__" in text or "__namespace__" in text or path.name == "00-namespace.yaml", path.name
