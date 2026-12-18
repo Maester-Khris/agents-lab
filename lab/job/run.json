@@ -1,0 +1,7 @@
+{
+  "agent_model": "openrouter/meta/muse-ember-1.1:free",
+  "agent_models": {},
+  "segment_min": 20,
+  "max_calls": 400,
+  "max_rows_per_hour": 120
+}

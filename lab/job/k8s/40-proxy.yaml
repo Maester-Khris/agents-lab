@@ -1,0 +1,53 @@
+# Research egress: the agent may read the web, but only these hosts (a host-name allowlist).
+# To allow another host: the agent writes "NEEDS_HOST: <name> because <reason>" in progress.md; the owner edits this
+# ConfigMap and runs `kubectl -n __NAMESPACE__ rollout restart deploy/egress-proxy`. UNTESTED image user id.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: squid-conf, namespace: __NAMESPACE__}
+data:
+  squid.conf: |
+    http_port 3128
+    acl research dstdomain mcp.exa.ai api.exa.ai .arxiv.org openreview.net .aclanthology.org
+    acl research dstdomain en.wikipedia.org docs.python.org github.com raw.githubusercontent.com huggingface.co
+    acl tls_port port 443
+    http_access allow CONNECT research tls_port
+    http_access deny all
+    cache deny all
+    access_log stdio:/dev/stdout
+    cache_log /dev/stderr
+    pid_filename /tmp/squid.pid
+    coredump_dir /tmp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: egress-proxy, namespace: __NAMESPACE__}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: egress-proxy}}
+  template:
+    metadata: {labels: {app: egress-proxy}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 13, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: squid
+        image: ubuntu/squid:latest
+        args: ["-f", "/etc/squid/squid.conf", "-N"]
+        ports: [{containerPort: 3128}]
+        volumeMounts:
+        - {name: conf, mountPath: /etc/squid/squid.conf, subPath: squid.conf, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+        - {name: spool, mountPath: /var/spool/squid}
+        resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+      volumes:
+      - {name: conf, configMap: {name: squid-conf}}
+      - {name: tmp, emptyDir: {}}
+      - {name: spool, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: egress-proxy, namespace: __NAMESPACE__}
+spec:
+  selector: {app: egress-proxy}
+  ports: [{port: 3128, targetPort: 3128}]

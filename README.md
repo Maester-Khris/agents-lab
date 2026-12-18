@@ -1,0 +1,32 @@
+# agents-lab
+
+An application-agnostic harness for long-running research agents. Give it a repo and a goal. Agents work in a sandboxed local cluster (minikube); a check they cannot read grades the result.
+
+## How it works
+
+A **task pack** (`task.json` in a folder) describes the job:
+
+- the goal, and an optional repo (a path, or a URL and ref)
+- protected paths the agents may not change
+- a visible dev check and a hidden final check (command, metric, direction)
+- one to four lanes, each with a brief, and caps on time, runner requests and model calls
+
+The pack's `hidden/` folder is never mounted in the pod. The repo reaches the pod as a git bundle on a work branch with no remote, so nothing can be pushed. `SPEC.md` and `START.md`, the documents the agents read, are generated from the pack and never contain the final check's command.
+
+## Layout
+
+- `lab/host/` director, launcher (`launch.sh`) and run settings
+- `lab/job/wrapper/` task pack loader, hook, preflight, report gate, spec generator
+- `lab/job/pod/` rules and tools inside the pod
+- `lab/job/k8s/` cluster manifests, namespaced from the pack
+- `lab/tests/` test suite
+
+## Tests
+
+    cd lab && python3 -m pytest -q tests
+
+Some tests read an optional, untracked word list (`lab/tests/banned-words.local.json`) and skip without it.
+
+## Status
+
+The lab is tested. Planned: an example task pack (an LLM chat service with a blocking-IO problem), then a cloud director on Cloud Run with Terraform.

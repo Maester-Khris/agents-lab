@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+*.pem
+.secrets/
+*.jsonl
+results*/
+host/runs/
+host/lab-state/
+.venv/
+lab/job/pod/RUN.md
+lab/job/ref/pack/
+lab/job/results-*/
+lab/job/SPEC.md
+lab/job/START.md
+lab/job/control.sha256
+lab/job/preflight.md
+
+# Optional local word list read by some tests
+lab/tests/banned-words.local.json

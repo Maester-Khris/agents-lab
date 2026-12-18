@@ -1,0 +1,77 @@
+# Two host folders appear in the cluster through `minikube mount`: the job folder (read-only to the pod: spec,
+# wrapper, pod files, reference data) and its results/ subfolder (read-write: progress.md, .agent-state, REPORT.md, notes).
+# Pods use them through PVCs, which the restricted Pod Security profile allows (a pod-level hostPath it does not).
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: __NAMESPACE__-control}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: __NAMESPACE__, name: control}
+  hostPath: {path: /mnt/job, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: __NAMESPACE__-results-request-path}
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: __NAMESPACE__, name: results-request-path}
+  hostPath: {path: /mnt/job/results-request-path, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: __NAMESPACE__-results-measurement}
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: __NAMESPACE__, name: results-measurement}
+  hostPath: {path: /mnt/job/results-measurement, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: control, namespace: __NAMESPACE__}
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: __NAMESPACE__-control
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: results-request-path, namespace: __NAMESPACE__}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: __NAMESPACE__-results-request-path
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: results-measurement, namespace: __NAMESPACE__}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: __NAMESPACE__-results-measurement
+  resources: {requests: {storage: 5Gi}}
+---
+# the repo clone, and the agent's home: lives inside the node, survives pod restarts, not visible on the host
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: workspace-request-path, namespace: __NAMESPACE__}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 3Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: workspace-measurement, namespace: __NAMESPACE__}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 3Gi}}
