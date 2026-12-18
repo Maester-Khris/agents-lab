@@ -10,6 +10,7 @@ import sys
 import yaml
 
 from conftest import LAB, make_pack
+from helpers import make_repo
 
 
 def render(pack, *args):
@@ -129,6 +130,7 @@ def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=No
         "agent_model": model, "agent_models": models or {}, "segment_min": 20, "max_calls": 400,
         "max_rows_per_hour": 120}))
     pack = make_pack(tmp_path / "pack")
+    make_repo(pack / "repo")  # staging delivers the target repo as a bundle, so it must be a git checkout
     stub(lab / "host/director.py", 'echo "director $*" >> "$LOG"\n')
     stub(tmp_path / "bin/kubectl",
          'echo "kubectl $*" >> "$LOG"\n'
