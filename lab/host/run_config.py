@@ -18,6 +18,8 @@ RUN_JSON = ROOT / "job" / "run.json"
 RUN_MD = ROOT / "job" / "pod" / "RUN.md"
 STAGED_PACK = ROOT / "job" / "ref" / "pack"
 REPO_BUNDLE = ROOT / "job" / "ref" / "repo.bundle"
+JOB_DIR = ROOT / "job"
+TEMPLATES_DIR = JOB_DIR / "templates"
 WRAPPER_DIR = Path(__file__).resolve().parent.parent / "job" / "wrapper"
 
 REQUIRED_STRINGS = ("agent_model",)
@@ -221,6 +223,13 @@ def _prepare_repo_bundle(pack, tmpdir):
     return base_sha, tmp_bundle
 
 
+def _load_specgen():
+    if str(WRAPPER_DIR) not in sys.path:
+        sys.path.insert(0, str(WRAPPER_DIR))
+    import specgen
+    return specgen
+
+
 def do_stage(pack_dir):
     try:
         pack = _load_pack(pack_dir)
@@ -258,6 +267,26 @@ def do_stage(pack_dir):
         if REPO_BUNDLE.exists():
             REPO_BUNDLE.unlink()
         shutil.copy2(tmp_bundle, REPO_BUNDLE)
+
+    specgen = _load_specgen()
+    try:
+        specgen.render_files(pack, TEMPLATES_DIR, JOB_DIR)
+    except specgen.SpecError as exc:
+        print(f"stage: {exc}", file=sys.stderr)
+        return 1
+
+    run_py = WRAPPER_DIR / "run.py"
+    if run_py.is_file():
+        sealed = subprocess.run(
+            [sys.executable, str(run_py), "init"],
+            cwd=str(JOB_DIR),
+            capture_output=True,
+            text=True,
+        )
+        if sealed.returncode != 0:
+            detail = (sealed.stderr or sealed.stdout).strip()
+            print(f"stage: failed to reseal control files ({detail})", file=sys.stderr)
+            return 1
     return 0
 
 
