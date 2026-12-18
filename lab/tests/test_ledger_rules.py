@@ -39,12 +39,12 @@ def test_reconcile_closes_running_entries_only(tmp_path):
     assert reconcile(f) == []
 
 
-def test_director_finish_reconciles(tmp_path, monkeypatch):
+def test_director_finish_reconciles(tmp_path, monkeypatch, lab_pack):
     import director
     monkeypatch.setattr(director, "JOB", tmp_path)
     monkeypatch.setattr(director, "MASTER", tmp_path / "ideas.jsonl")
     monkeypatch.setattr(director, "_try_director_call", lambda model: (None, None))
-    res = director.results_dir("rating")
+    res = director.results_dir("alpha")
     res.mkdir(parents=True)
     upsert(res / "ledger.jsonl", ENTRY)
     director._cmd_finish("m")
