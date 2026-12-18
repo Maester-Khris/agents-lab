@@ -1,7 +1,7 @@
 # The eval's own Redis (the owner's demo Redis is never touched). No persistence: it is a cache.
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: redis, namespace: triage}
+metadata: {name: redis, namespace: __NAMESPACE__}
 spec:
   replicas: 1
   selector: {matchLabels: {app: redis}}
@@ -23,7 +23,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: redis, namespace: triage}
+metadata: {name: redis, namespace: __NAMESPACE__}
 spec:
   selector: {app: redis}
   ports: [{port: 6379, targetPort: 6379}]

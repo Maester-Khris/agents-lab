@@ -3,75 +3,75 @@
 # Pods use them through PVCs, which the restricted Pod Security profile allows (a pod-level hostPath it does not).
 apiVersion: v1
 kind: PersistentVolume
-metadata: {name: triage-control}
+metadata: {name: __NAMESPACE__-control}
 spec:
   capacity: {storage: 1Gi}
   accessModes: [ReadOnlyMany]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
-  claimRef: {namespace: triage, name: control}
+  claimRef: {namespace: __NAMESPACE__, name: control}
   hostPath: {path: /mnt/job, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
-metadata: {name: triage-results-rating}
+metadata: {name: __NAMESPACE__-results-rating}
 spec:
   capacity: {storage: 5Gi}
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
-  claimRef: {namespace: triage, name: results-rating}
+  claimRef: {namespace: __NAMESPACE__, name: results-rating}
   hostPath: {path: /mnt/job/results-rating, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
-metadata: {name: triage-results-questions}
+metadata: {name: __NAMESPACE__-results-questions}
 spec:
   capacity: {storage: 5Gi}
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
-  claimRef: {namespace: triage, name: results-questions}
+  claimRef: {namespace: __NAMESPACE__, name: results-questions}
   hostPath: {path: /mnt/job/results-questions, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: control, namespace: triage}
+metadata: {name: control, namespace: __NAMESPACE__}
 spec:
   accessModes: [ReadOnlyMany]
   storageClassName: ""
-  volumeName: triage-control
+  volumeName: __NAMESPACE__-control
   resources: {requests: {storage: 1Gi}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: results-rating, namespace: triage}
+metadata: {name: results-rating, namespace: __NAMESPACE__}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: ""
-  volumeName: triage-results-rating
+  volumeName: __NAMESPACE__-results-rating
   resources: {requests: {storage: 5Gi}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: results-questions, namespace: triage}
+metadata: {name: results-questions, namespace: __NAMESPACE__}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: ""
-  volumeName: triage-results-questions
+  volumeName: __NAMESPACE__-results-questions
   resources: {requests: {storage: 5Gi}}
 ---
 # the repo clone, and the agent's home: lives inside the node, survives pod restarts, not visible on the host
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: workspace-rating, namespace: triage}
+metadata: {name: workspace-rating, namespace: __NAMESPACE__}
 spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: 3Gi}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: workspace-questions, namespace: triage}
+metadata: {name: workspace-questions, namespace: __NAMESPACE__}
 spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: 3Gi}}

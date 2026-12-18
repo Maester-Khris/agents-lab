@@ -1,9 +1,9 @@
 # Research egress: the agent may read the web, but only these hosts (a host-name allowlist, as in Coder's sandbox guide).
 # To allow another host: the agent writes "NEEDS_HOST: <name> because <reason>" in progress.md; the owner edits this
-# ConfigMap and runs `kubectl -n triage rollout restart deploy/egress-proxy`. UNTESTED image user id: see README dry run.
+# ConfigMap and runs `kubectl -n __NAMESPACE__ rollout restart deploy/egress-proxy`. UNTESTED image user id: see README dry run.
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: squid-conf, namespace: triage}
+metadata: {name: squid-conf, namespace: __NAMESPACE__}
 data:
   squid.conf: |
     http_port 3128
@@ -21,7 +21,7 @@ data:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: egress-proxy, namespace: triage}
+metadata: {name: egress-proxy, namespace: __NAMESPACE__}
 spec:
   replicas: 1
   selector: {matchLabels: {app: egress-proxy}}
@@ -48,7 +48,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: egress-proxy, namespace: triage}
+metadata: {name: egress-proxy, namespace: __NAMESPACE__}
 spec:
   selector: {app: egress-proxy}
   ports: [{port: 3128, targetPort: 3128}]

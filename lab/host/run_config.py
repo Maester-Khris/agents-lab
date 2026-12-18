@@ -2,35 +2,24 @@
 """One run configuration for the research lab.
 
 Usage:
-  run_config.py render  # write job/pod/RUN.md from job/run.json
-  run_config.py check   # exit 1 and print every problem if files disagree
+  run_config.py render            # write job/pod/RUN.md from job/run.json
+  run_config.py check [--pack DIR] # exit 1 and print every problem if files disagree
+  run_config.py stage PACK_DIR    # copy mountable pack files into job/ref/pack
 """
 import json
-import re
+import shutil
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_JSON = ROOT / "job" / "run.json"
 RUN_MD = ROOT / "job" / "pod" / "RUN.md"
-EVAL_ENV = ROOT / "job" / "pod" / "eval-env.sh"
-REQUIRED = [
-    "system_model",
-    "simulator_model",
-    "agent_model",
-    "agent_model_questions",
-    "host_pin",
-    "floor",
-    "loop",
-    "segment_min",
-    "max_calls",
-    "max_rows_per_hour",
-]
-ENV_MAP = [
-    ("SYSTEM_MODEL", "system_model"),
-    ("SIMULATOR_MODEL", "simulator_model"),
-    ("EVAL_SYSTEM_HOST_PIN", "host_pin"),
-]
+STAGED_PACK = ROOT / "job" / "ref" / "pack"
+WRAPPER_DIR = Path(__file__).resolve().parent.parent / "job" / "wrapper"
+
+REQUIRED_STRINGS = ("agent_model",)
+REQUIRED_INTS = ("segment_min", "max_calls", "max_rows_per_hour")
+REQUIRED = REQUIRED_STRINGS + REQUIRED_INTS
 
 
 def _rel(path):
@@ -45,87 +34,89 @@ def _report(problems):
         print(problem, file=sys.stderr)
 
 
+def _is_valid_int(value):
+    # bool is a subclass of int in Python, so reject it explicitly.
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 1
+
+
 def _load_config(problems):
     try:
         text = RUN_JSON.read_text()
     except FileNotFoundError:
         problems.append(f"{_rel(RUN_JSON)}: missing")
-        return {}
+        return None
     except OSError as exc:
         problems.append(f"{_rel(RUN_JSON)}: cannot read ({exc})")
-        return {}
+        return None
     try:
         data = json.loads(text)
     except ValueError as exc:
         problems.append(f"{_rel(RUN_JSON)}: invalid JSON ({exc})")
-        return {}
+        return None
     if not isinstance(data, dict):
         problems.append(f"{_rel(RUN_JSON)}: expected a JSON object")
-        return {}
-    for key in REQUIRED:
+        return None
+
+    valid = True
+    for key in REQUIRED_STRINGS:
         if key not in data:
             problems.append(f"{_rel(RUN_JSON)}: missing key '{key}'")
-    return data
+            valid = False
+        elif not isinstance(data[key], str) or not data[key].strip():
+            problems.append(f"{_rel(RUN_JSON)}: '{key}' must be a non-empty string")
+            valid = False
+
+    for key in REQUIRED_INTS:
+        if key not in data:
+            problems.append(f"{_rel(RUN_JSON)}: missing key '{key}'")
+            valid = False
+        elif not _is_valid_int(data[key]):
+            problems.append(f"{_rel(RUN_JSON)}: '{key}' must be an integer >= 1")
+            valid = False
+
+    if "agent_models" in data:
+        models = data["agent_models"]
+        if not isinstance(models, dict):
+            problems.append(f"{_rel(RUN_JSON)}: 'agent_models' must be an object")
+            valid = False
+        else:
+            for lane, model in models.items():
+                if not isinstance(lane, str) or not lane.strip():
+                    problems.append(f"{_rel(RUN_JSON)}: 'agent_models' lane name must be a non-empty string")
+                    valid = False
+                elif not isinstance(model, str) or not model.strip():
+                    problems.append(f"{_rel(RUN_JSON)}: 'agent_models[{lane}]' must be a non-empty string")
+                    valid = False
+
+    return data if valid else None
 
 
 def _render_text(config):
     lines = [
         "# Run configuration",
         "",
-        "This file (`/job/pod/RUN.md`) overrides any other text. If any other file",
-        "names a different model, floor, host pin, loop setting or limit, this file",
-        "wins.",
+        "This file (`/job/pod/RUN.md`) overrides any other text about models and limits.",
         "",
     ]
     for key in REQUIRED:
         lines.append(f"- {key}: {config[key]}")
-    lines.append("")
-    loop = config.get("loop", "")
-    lines.append(f"Replay must use `--loop {loop}`, matching the `loop` value above (`{loop}`).")
-    lines.append(
-        "The floor file was made with the loop off. With `--loop on`, run the unchanged classifier with "
-        "`--loop on` too (no `--variant`) and compare against that, not against the floor."
-    )
+    for lane, model in sorted(config.get("agent_models", {}).items()):
+        lines.append(f"- agent_model[{lane}]: {model}")
     lines.append("")
     return "\n".join(lines)
 
 
-def _eval_env_defaults(text):
-    defaults = {}
-    for var, _key in ENV_MAP:
-        match = re.search(rf"^\s*(?:export\s+)?{var}=(.*)$", text, re.MULTILINE)
-        if not match:
-            defaults[var] = None
-            continue
-        raw = match.group(1).strip()
-        quoted = re.search(r'"([^"]*)"', raw)
-        if quoted:
-            value = quoted.group(1)
-        else:
-            value = raw.split()[0].strip("'") if raw.split() else ""
-        default_match = re.match(rf"\$\{{{var}:-(.*)\}}$", value)
-        if default_match:
-            value = default_match.group(1)
-        defaults[var] = value
-    return defaults
-
-
-def _text_files():
-    files = [
-        ROOT / "job" / "SPEC.md",
-        ROOT / "job" / "START.md",
-        ROOT / "job" / "pod" / "rules.md",
-    ]
-    lanes = ROOT / "job" / "pod" / "lanes"
-    if lanes.is_dir():
-        files.extend(sorted(lanes.glob("*.md")))
-    return files
+def _load_pack(pack_dir):
+    if str(WRAPPER_DIR) not in sys.path:
+        sys.path.insert(0, str(WRAPPER_DIR))
+    import taskpack
+    return taskpack.load(pack_dir)
 
 
 def do_render():
     problems = []
     config = _load_config(problems)
-    if problems:
+    if problems or config is None:
         _report(problems)
         return 1
     RUN_MD.parent.mkdir(parents=True, exist_ok=True)
@@ -133,46 +124,28 @@ def do_render():
     return 0
 
 
-def do_check():
+def do_check(pack_dir=None):
     problems = []
     config = _load_config(problems)
 
-    if EVAL_ENV.is_file():
-        defaults = _eval_env_defaults(EVAL_ENV.read_text())
-        for var, key in ENV_MAP:
-            if key not in config:
-                continue
-            actual = defaults.get(var)
-            expected = str(config[key])
-            if actual != expected:
-                problems.append(
-                    f"{_rel(EVAL_ENV)}: {var} default '{actual}' differs from "
-                    f"run.json {key} '{expected}'"
-                )
-    else:
-        problems.append(f"{_rel(EVAL_ENV)}: missing")
-
-    floor = str(config["floor"]) if "floor" in config else None
-    for path in _text_files():
-        if not path.is_file():
-            continue
-        text = path.read_text()
-        rel = _rel(path)
-        if "nemotron-3-ultra" in text.lower():
-            problems.append(f"{rel}: mentions nemotron-3-ultra")
-        if floor is not None:
-            for mention in sorted(set(re.findall(r"floor-[A-Za-z0-9._-]+\.jsonl", text))):
-                if mention == floor:
-                    continue
-                problems.append(
-                    f"{rel}: mentions {mention} but run.json floor is {floor}"
-                )
-
     if not RUN_MD.is_file():
         problems.append(f"{_rel(RUN_MD)}: missing (run render)")
-    elif all(key in config for key in REQUIRED):
-        if RUN_MD.read_text() != _render_text(config):
-            problems.append(f"{_rel(RUN_MD)}: differs from run.json (stale RUN.md; run render)")
+    elif config is not None and RUN_MD.read_text() != _render_text(config):
+        problems.append(f"{_rel(RUN_MD)}: differs from run.json (stale RUN.md; run render)")
+
+    if pack_dir is not None:
+        try:
+            pack = _load_pack(pack_dir)
+        except Exception as exc:
+            problems.append(f"pack '{pack_dir}': {exc}")
+        else:
+            if config is not None:
+                valid_lanes = {lane.name for lane in pack.lanes}
+                for lane in sorted(config.get("agent_models", {})):
+                    if lane not in valid_lanes:
+                        problems.append(
+                            f"{_rel(RUN_JSON)}: agent_models lane '{lane}' is not in pack lanes"
+                        )
 
     if problems:
         _report(problems)
@@ -180,13 +153,47 @@ def do_check():
     return 0
 
 
+def do_stage(pack_dir):
+    try:
+        pack = _load_pack(pack_dir)
+    except Exception as exc:
+        print(f"stage: cannot load pack '{pack_dir}': {exc}", file=sys.stderr)
+        return 1
+
+    # Refuse symlinked stage directory so host files cannot be overwritten or leaked.
+    if STAGED_PACK.is_symlink():
+        print(f"stage: refusing symlink at {_rel(STAGED_PACK)}", file=sys.stderr)
+        return 1
+    if STAGED_PACK.exists():
+        shutil.rmtree(STAGED_PACK)
+    STAGED_PACK.mkdir(parents=True, exist_ok=True)
+
+    # pack.mountable_files() excludes hidden/ (final host-only checks) and symlinks.
+    for src in pack.mountable_files():
+        rel = src.relative_to(pack.root)
+        dst = STAGED_PACK / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    return 0
+
+
 def main(argv):
-    if len(argv) != 2 or argv[1] not in ("check", "render"):
-        print("usage: run_config.py check|render", file=sys.stderr)
+    if len(argv) < 2:
+        print("usage: run_config.py render | check [--pack DIR] | stage PACK_DIR", file=sys.stderr)
         return 2
-    if argv[1] == "render":
+    cmd = argv[1]
+    if cmd == "render" and len(argv) == 2:
         return do_render()
-    return do_check()
+    if cmd == "check":
+        if len(argv) == 2:
+            return do_check()
+        if len(argv) == 4 and argv[2] == "--pack":
+            return do_check(argv[3])
+    if cmd == "stage" and len(argv) == 3:
+        return do_stage(argv[2])
+    print("usage: run_config.py render | check [--pack DIR] | stage PACK_DIR", file=sys.stderr)
+    return 2
+
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))

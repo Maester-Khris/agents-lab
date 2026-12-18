@@ -1,16 +1,16 @@
 # Default deny, then one door per need. Enforced because the cluster runs Calico. Test them (README dry run) before trusting.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: default-deny-all, namespace: triage}
+metadata: {name: default-deny-all, namespace: __NAMESPACE__}
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: agent-egress, namespace: triage}
+metadata: {name: agent-egress, namespace: __NAMESPACE__}
 spec:
-  podSelector: {matchLabels: {app: triage-agent}}
+  podSelector: {matchLabels: {app: lab-agent}}
   policyTypes: [Egress]
   egress:
   - to:
@@ -26,12 +26,12 @@ spec:
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: gate-io, namespace: triage}
+metadata: {name: gate-io, namespace: __NAMESPACE__}
 spec:
   podSelector: {matchLabels: {app: omni-gate}}
   policyTypes: [Ingress, Egress]
   ingress:
-  - from: [{podSelector: {matchLabels: {app: triage-agent}}}]
+  - from: [{podSelector: {matchLabels: {app: lab-agent}}}]
     ports: [{protocol: TCP, port: 8080}]
   egress:
   - to: [{ipBlock: {cidr: __HOST_IP__/32}}]      # OmniRoute on the host, nothing else
@@ -39,22 +39,22 @@ spec:
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: redis-in, namespace: triage}
+metadata: {name: redis-in, namespace: __NAMESPACE__}
 spec:
   podSelector: {matchLabels: {app: redis}}
   policyTypes: [Ingress]
   ingress:
-  - from: [{podSelector: {matchLabels: {app: triage-agent}}}]
+  - from: [{podSelector: {matchLabels: {app: lab-agent}}}]
     ports: [{protocol: TCP, port: 6379}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: proxy-io, namespace: triage}
+metadata: {name: proxy-io, namespace: __NAMESPACE__}
 spec:
   podSelector: {matchLabels: {app: egress-proxy}}
   policyTypes: [Ingress, Egress]
   ingress:
-  - from: [{podSelector: {matchLabels: {app: triage-agent}}}]
+  - from: [{podSelector: {matchLabels: {app: lab-agent}}}]
     ports: [{protocol: TCP, port: 3128}]
   egress:
   - to:

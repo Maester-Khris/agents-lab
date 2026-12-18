@@ -2,7 +2,7 @@
 # The agent pod talks to http://omni-gate:8080 with no key; the gate refuses any model that is not a free route.
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: omni-gate, namespace: triage}
+metadata: {name: omni-gate, namespace: __NAMESPACE__}
 spec:
   replicas: 1
   selector: {matchLabels: {app: omni-gate}}
@@ -13,7 +13,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: gate
-        image: triage-agent:local
+        image: lab-agent:local
         imagePullPolicy: Never
         command: ["python3", "/opt/gate/omni_gate.py"]
         env:
@@ -30,7 +30,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: omni-gate, namespace: triage}
+metadata: {name: omni-gate, namespace: __NAMESPACE__}
 spec:
   selector: {app: omni-gate}
   ports: [{port: 8080, targetPort: 8080}]

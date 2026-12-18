@@ -1,21 +1,21 @@
-# The autonomous research-lab run. One Job, one pod. Apply it with host/launch.sh MINUTES, which fills in the run length. `kubectl -n triage delete job research-lab` stops it at any moment.
+# The autonomous research-lab run. One Job, one pod. Apply it with host/launch.sh PACK_DIR [MINUTES], which fills in the run length. `kubectl -n __NAMESPACE__ delete job research-__LANE__` stops it at any moment.
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: triage-agent, namespace: triage}
+metadata: {name: lab-agent, namespace: __NAMESPACE__}
 automountServiceAccountToken: false
 ---
 apiVersion: batch/v1
 kind: Job
-metadata: {name: research-__LANE__, namespace: triage}
+metadata: {name: research-__LANE__, namespace: __NAMESPACE__}
 spec:
   activeDeadlineSeconds: __DEADLINE__  # hard stop: the run length plus 20 min
   backoffLimit: 0
   ttlSecondsAfterFinished: 604800
   template:
-    metadata: {labels: {app: triage-agent, lane: __LANE__}}
+    metadata: {labels: {app: lab-agent, lane: __LANE__}}
     spec:
       restartPolicy: Never
-      serviceAccountName: triage-agent
+      serviceAccountName: lab-agent
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -32,7 +32,7 @@ spec:
         secret: {secretName: exa-key, defaultMode: 0440, optional: true}   # optional: without it search falls back to the keyless endpoint
       initContainers:
       - name: init-workspace
-        image: triage-agent:local
+        image: lab-agent:local
         imagePullPolicy: Never
         command: ["sh", "/pod/init-workspace.sh"]
         volumeMounts:
@@ -45,7 +45,7 @@ spec:
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       containers:
       - name: agent
-        image: triage-agent:local
+        image: lab-agent:local
         imagePullPolicy: Never
         workingDir: /job
         command: ["python3", "/job/wrapper/run.py", "run", "--hours", "__HOURS__", "--segment-min", "__SEGMENT_MIN__",
@@ -53,7 +53,8 @@ spec:
         env:
         - {name: OMNIROUTE_URL, value: "http://omni-gate:8080"}
         - {name: AGENT_MODEL, value: "__AGENT_MODEL__"}
-        - {name: TRIAGE_REPO, value: /work/repo}
+        - {name: AGENT_REPO, value: /work/repo}
+        - {name: AGENT_TASK_PACK, value: /job/ref/pack}
         - {name: RUN_MINUTES, value: "__MINUTES__"}
         - {name: MAX_ROWS_PER_HOUR, value: "__MAX_ROWS__"}
         - {name: HOME, value: /work/home}

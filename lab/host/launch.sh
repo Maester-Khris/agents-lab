@@ -1,47 +1,101 @@
 #!/usr/bin/env bash
-# Launch both researchers (rating, questions):  host/launch.sh MINUTES [MAX_REQUESTS_PER_RESEARCHER]
+# Launch one researcher per lane of a task pack:  host/launch.sh PACK_DIR [MINUTES] [MAX_REQUESTS_PER_RESEARCHER]
 # Needs the cluster set up and job/ mounted (README). DRY=1 only prints the jobs it would apply.
 set -eu
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Validate arguments before running config checks or touching state so bad calls fail with no side effects.
+if [ "$#" -lt 1 ] || [ "$#" -gt 3 ]; then
+  echo "usage: $0 PACK_DIR [MINUTES(1-360)] [MAX_REQUESTS_PER_RESEARCHER]" >&2
+  exit 2
+fi
+
+PACK_DIR="$1"
+if [ ! -d "$PACK_DIR" ] || [ ! -f "$PACK_DIR/task.json" ]; then
+  echo "usage: $0 PACK_DIR [MINUTES(1-360)] [MAX_REQUESTS_PER_RESEARCHER]" >&2
+  exit 2
+fi
+
+pack_info="$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import taskpack
+try:
+    p = taskpack.load(sys.argv[2])
+except Exception as exc:
+    print(exc, file=sys.stderr)
+    sys.exit(2)
+print(p.namespace)
+print(p.caps.minutes)
+print(p.caps.runner_requests)
+print(" ".join(l.name for l in p.lanes))
+' "$ROOT/job/wrapper" "$PACK_DIR")" || {
+  echo "usage: $0 PACK_DIR [MINUTES(1-360)] [MAX_REQUESTS_PER_RESEARCHER]" >&2
+  exit 2
+}
+
+{
+  IFS= read -r namespace
+  IFS= read -r default_minutes
+  IFS= read -r default_requests
+  IFS= read -r lanes_str
+} <<< "$pack_info"
+
+read -r -a lanes <<< "$lanes_str"
+
+minutes="${2:-$default_minutes}"
+requests="${3:-$default_requests}"
+if ! [[ "$minutes" =~ ^[0-9]+$ && "$requests" =~ ^[0-9]+$ ]] || [ "$minutes" -lt 1 ] || [ "$minutes" -gt 360 ] || [ "$requests" -lt 1 ]; then
+  echo "usage: $0 PACK_DIR [MINUTES(1-360)] [MAX_REQUESTS_PER_RESEARCHER]" >&2
+  exit 2
+fi
+
 python3 "$ROOT/host/run_config.py" render
-python3 "$ROOT/host/run_config.py" check
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "usage: $0 MINUTES(30-360) [MAX_REQUESTS_PER_RESEARCHER]" >&2
-  exit 2
-fi
+python3 "$ROOT/host/run_config.py" check --pack "$PACK_DIR"
 
-minutes="$1"
-requests="${2-300}"
-if ! [[ "$minutes" =~ ^[0-9]+$ && "$requests" =~ ^[0-9]+$ ]] || [ "$minutes" -lt 30 ] || [ "$minutes" -gt 360 ]; then
-  echo "usage: $0 MINUTES(30-360) [MAX_REQUESTS_PER_RESEARCHER]" >&2
-  exit 2
-fi
+read -r segment_min max_calls max_rows < <(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(d["segment_min"], d["max_calls"], d["max_rows_per_hour"])
+' "$ROOT/job/run.json")
 
-agent_model="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["agent_model"])' "$ROOT/job/run.json")"
-agent_model_questions="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["agent_model_questions"])' "$ROOT/job/run.json")"
-segment_min="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["segment_min"])' "$ROOT/job/run.json")"
-max_calls="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["max_calls"])' "$ROOT/job/run.json")"
+lane_models=()
+for lane in "${lanes[@]}"; do
+  model="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(d.get("agent_models", {}).get(sys.argv[2]) or d["agent_model"])
+' "$ROOT/job/run.json" "$lane")"
+  lane_models+=("$model")
+done
 
-max_rows="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["max_rows_per_hour"])' "$ROOT/job/run.json")"
+hours="$(awk "BEGIN{printf \"%.2f\", $minutes/60}")"
+deadline="$((minutes * 60 + 1200))"
 
 render_lane() {
   local lane="$1" db="$2" model="$3"
   sed -e "s|__LANE__|$lane|g" \
       -e "s|__REDIS_DB__|$db|g" \
       -e "s|__MINUTES__|$minutes|g" \
-      -e "s|__HOURS__|$(awk "BEGIN{printf \"%.2f\", $minutes/60}")|g" \
-      -e "s|__DEADLINE__|$((minutes * 60 + 1200))|g" \
+      -e "s|__HOURS__|$hours|g" \
+      -e "s|__DEADLINE__|$deadline|g" \
       -e "s|__AGENT_MODEL__|$model|g" \
       -e "s|__SEGMENT_MIN__|$segment_min|g" \
       -e "s|__MAX_CALLS__|$max_calls|g" \
-      -e "s|__MAX_ROWS__|$max_rows|g" "$ROOT/job/k8s/60-job.yaml"
+      -e "s|__MAX_ROWS__|$max_rows|g" \
+      -e "s|__NAMESPACE__|$namespace|g" "$ROOT/job/k8s/60-job.yaml"
 }
 
 render() {
-  render_lane rating 0 "$agent_model"
-  printf '\n---\n'
-  render_lane questions 1 "$agent_model_questions"
+  local i
+  for i in "${!lanes[@]}"; do
+    if [ "$i" -gt 0 ]; then
+      printf '\n---\n'
+    fi
+    # Each lane uses its 0-based index as its Redis database so lanes stay isolated.
+    render_lane "${lanes[$i]}" "$i" "${lane_models[$i]}"
+  done
   printf '\n'
 }
 
@@ -51,12 +105,19 @@ if [ -n "${DRY:-}" ]; then
 fi
 
 # A paid researcher model uses none of the free daily requests.
-if [[ "$agent_model" == *:free || "$agent_model_questions" == *:free ]]; then
-  python3 "$ROOT/host/quota.py" --need "$((2 * requests))"
+needs_quota=0
+for model in "${lane_models[@]}"; do
+  if [[ "$model" == *:free ]]; then
+    needs_quota=1
+    break
+  fi
+done
+if [ "$needs_quota" -eq 1 ]; then
+  python3 "$ROOT/host/quota.py" --need "$((${#lanes[@]} * requests))"
 fi
 
-for lane in rating questions; do
-  active="$(kubectl -n triage get job "research-$lane" -o 'jsonpath={.status.active}' 2>/dev/null || true)"
+for lane in "${lanes[@]}"; do
+  active="$(kubectl -n "$namespace" get job "research-$lane" -o 'jsonpath={.status.active}' 2>/dev/null || true)"
   if [ -n "$active" ] && [ "$active" != "0" ]; then
     echo "refusing: research-$lane is still active" >&2
     exit 1
@@ -64,7 +125,7 @@ for lane in rating questions; do
 done
 
 run_stamp="$(date +%Y-%m-%d-%H%M%S)"
-for lane in rating questions; do
+for lane in "${lanes[@]}"; do
   results="$ROOT/job/results-$lane"
   if [ -e "$results/ledger.jsonl" ] || [ -e "$results/REPORT.md" ] || [ -e "$results/results.jsonl" ]; then
     mkdir -p "$ROOT/host/runs/$run_stamp"
@@ -74,9 +135,16 @@ for lane in rating questions; do
   [ -e "$results/progress.md" ] || echo "STATUS: NOT_STARTED" > "$results/progress.md"
 done
 
-kubectl -n triage delete job research-rating research-questions --ignore-not-found
+python3 "$ROOT/host/run_config.py" stage "$PACK_DIR"
+
+job_names=()
+for lane in "${lanes[@]}"; do
+  job_names+=("research-$lane")
+done
+kubectl -n "$namespace" delete job "${job_names[@]}" --ignore-not-found
+
 export RUN_MINUTES="$minutes" MAX_RUNNER_REQUESTS="$requests"
-"$ROOT/host/director.py" start
-render | kubectl apply -f -
-"$ROOT/host/director.py" watch
-"$ROOT/host/director.py" finish
+"$ROOT/host/director.py" --pack "$PACK_DIR" start
+render | kubectl -n "$namespace" apply -f -
+"$ROOT/host/director.py" --pack "$PACK_DIR" watch
+"$ROOT/host/director.py" --pack "$PACK_DIR" finish

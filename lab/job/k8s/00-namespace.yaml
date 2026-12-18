@@ -1,7 +1,8 @@
+# Apply manifests with: sed s/__NAMESPACE__/NAME/g FILE | kubectl apply -f -
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: triage
+  name: __NAMESPACE__
   labels:
     pod-security.kubernetes.io/enforce: restricted   # every pod below must meet the Restricted profile
     pod-security.kubernetes.io/enforce-version: latest
