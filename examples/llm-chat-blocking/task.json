@@ -1,0 +1,15 @@
+{
+  "name": "llm-chat-blocking",
+  "goal": "Improve multiple system metrics of this chat service, such as latency and throughput, without changing what it returns.",
+  "repo": {"path": "repo"},
+  "protected": ["tests/", "llm_client.py", "scripts/"],
+  "check": {
+    "dev": {"command": "python -m unittest discover -s tests -q && python scripts/quick_load.py"},
+    "final": {"command": "python hidden/bench.py repo", "metric": "p95_ms", "direction": "down"}
+  },
+  "lanes": [
+    {"name": "request-path", "brief": "Read how the service handles a request from start to finish and find what limits it. Change the service, not the tests."},
+    {"name": "measurement", "brief": "Build repeatable measurements of latency and throughput in a scratch script outside the protected paths, report numbers before and after each change, and verify the behaviour is unchanged."}
+  ],
+  "caps": {"minutes": 60, "runner_requests": 300, "model_calls": 10}
+}
