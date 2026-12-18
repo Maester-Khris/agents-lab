@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": ["Bash", "Read", "Edit", "Write", "Skill", "mcp__exa__web_search_exa", "mcp__exa__web_fetch_exa"],
+    "deny": ["Bash(git push:*)", "Bash(git remote:*)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": ".*", "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/wrapper/hook.py\""}]}
+    ]
+  }
+}

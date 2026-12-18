@@ -1,0 +1,77 @@
+# Two host folders appear in the cluster through `minikube mount` (README step 3): the job folder (read-only to the pod: spec,
+# wrapper, pod files, reference data) and its results/ subfolder (read-write: progress.md, .agent-state, REPORT.md, notes).
+# Pods use them through PVCs, which the restricted Pod Security profile allows (a pod-level hostPath it does not).
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: triage-control}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: triage, name: control}
+  hostPath: {path: /mnt/job, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: triage-results-rating}
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: triage, name: results-rating}
+  hostPath: {path: /mnt/job/results-rating, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: triage-results-questions}
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: triage, name: results-questions}
+  hostPath: {path: /mnt/job/results-questions, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: control, namespace: triage}
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: triage-control
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: results-rating, namespace: triage}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: triage-results-rating
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: results-questions, namespace: triage}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: triage-results-questions
+  resources: {requests: {storage: 5Gi}}
+---
+# the repo clone, and the agent's home: lives inside the node, survives pod restarts, not visible on the host
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: workspace-rating, namespace: triage}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 3Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: workspace-questions, namespace: triage}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 3Gi}}

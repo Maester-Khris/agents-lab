@@ -1,0 +1,36 @@
+# The free-model gate: the only pod that holds the OmniRoute key (a Secret created from a local file, README step 5).
+# The agent pod talks to http://omni-gate:8080 with no key; the gate refuses any model that is not a free route.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: omni-gate, namespace: triage}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: omni-gate}}
+  template:
+    metadata: {labels: {app: omni-gate}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: gate
+        image: triage-agent:local
+        imagePullPolicy: Never
+        command: ["python3", "/opt/gate/omni_gate.py"]
+        env:
+        - {name: OMNIROUTE_URL, value: "http://__HOST_IP__:20128"}
+        - {name: KEY_FILE, value: /run/secrets/omniroute/key}
+        - {name: PORT, value: "8080"}
+        ports: [{containerPort: 8080}]
+        volumeMounts: [{name: key, mountPath: /run/secrets/omniroute, readOnly: true}]
+        resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 192Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+      volumes:
+      - name: key
+        secret: {secretName: omniroute-key, defaultMode: 0440}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: omni-gate, namespace: triage}
+spec:
+  selector: {app: omni-gate}
+  ports: [{port: 8080, targetPort: 8080}]

@@ -1,0 +1,35 @@
+#!/bin/bash
+# Launcher the wrapper runs as its --cmd (it appends: -p <prompt> --output-format stream-json --verbose).
+# Same shape as omniroute-claude, but the router is the free-model gate and there is no key in this pod.
+set -eu
+MODEL="${AGENT_MODEL:-openrouter/meta/muse-ember-1.1:free}"
+export ANTHROPIC_BASE_URL="${OMNIROUTE_URL:?OMNIROUTE_URL is not set}"
+export ANTHROPIC_AUTH_TOKEN="via-gate" ANTHROPIC_API_KEY=""
+for v in ANTHROPIC_MODEL ANTHROPIC_SMALL_FAST_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL \
+         ANTHROPIC_DEFAULT_OPUS_MODEL CLAUDE_CODE_SUBAGENT_MODEL; do export "$v=$MODEL"; done
+export BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=600000   # so one `job.py wait` call can cover a whole test
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_AUTOUPDATER=1
+export ANTHROPIC_CUSTOM_HEADERS="X-Lane: ${LANE:-}"
+# Search key: if the owner mounted one, build the MCP config in /tmp (never in the sealed pod/ folder, never on the host).
+MCP=/job/pod/mcp.json
+if [ -r /run/secrets/exa/key ]; then
+  umask 077
+  python3 - <<'PY'
+import json
+key = open("/run/secrets/exa/key").read().strip()
+json.dump({"mcpServers": {"exa": {"type": "http", "url": f"https://mcp.exa.ai/mcp?exaApiKey={key}"}}}, open("/tmp/mcp.json", "w"))
+PY
+  MCP=/tmp/mcp.json
+fi
+exec claude \
+  --plugin-dir /job/pod/plugin \
+  --tools "Bash,Read,Edit,Write,Skill" \
+  --settings /job/pod/settings.json \
+  --mcp-config "$MCP" \
+  --append-system-prompt-file /job/pod/rules.md \
+  --setting-sources project \
+  --autocompact 100000 \
+  --model "$MODEL" \
+  --effort "${AGENT_EFFORT:-high}" \
+  --permission-mode manual \
+  --strict-mcp-config "$@"

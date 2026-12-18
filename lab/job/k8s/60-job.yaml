@@ -1,0 +1,79 @@
+# The autonomous research-lab run. One Job, one pod. Apply it with host/launch.sh MINUTES, which fills in the run length. `kubectl -n triage delete job research-lab` stops it at any moment.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: triage-agent, namespace: triage}
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: research-__LANE__, namespace: triage}
+spec:
+  activeDeadlineSeconds: __DEADLINE__  # hard stop: the run length plus 20 min
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {app: triage-agent, lane: __LANE__}}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: triage-agent
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      volumes:
+      - {name: control, persistentVolumeClaim: {claimName: control, readOnly: true}}
+      - {name: results, persistentVolumeClaim: {claimName: results-__LANE__}}
+      - {name: work, persistentVolumeClaim: {claimName: workspace-__LANE__}}
+      - {name: tmp, emptyDir: {sizeLimit: 512Mi}}
+      - name: exa-key
+        secret: {secretName: exa-key, defaultMode: 0440, optional: true}   # optional: without it search falls back to the keyless endpoint
+      initContainers:
+      - name: init-workspace
+        image: triage-agent:local
+        imagePullPolicy: Never
+        command: ["sh", "/pod/init-workspace.sh"]
+        volumeMounts:
+        - {name: work, mountPath: /work}
+        - {name: control, mountPath: /pod, subPath: pod, readOnly: true}
+        - {name: control, mountPath: /ref, subPath: ref, readOnly: true}
+        - {name: results, mountPath: /job}
+        - {name: tmp, mountPath: /tmp}
+        resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+      containers:
+      - name: agent
+        image: triage-agent:local
+        imagePullPolicy: Never
+        workingDir: /job
+        command: ["python3", "/job/wrapper/run.py", "run", "--hours", "__HOURS__", "--segment-min", "__SEGMENT_MIN__",
+                  "--max-calls", "__MAX_CALLS__", "--advisor-max", "0", "--cmd", "/job/pod/pod-agent"]
+        env:
+        - {name: OMNIROUTE_URL, value: "http://omni-gate:8080"}
+        - {name: AGENT_MODEL, value: "__AGENT_MODEL__"}
+        - {name: TRIAGE_REPO, value: /work/repo}
+        - {name: RUN_MINUTES, value: "__MINUTES__"}
+        - {name: MAX_ROWS_PER_HOUR, value: "__MAX_ROWS__"}
+        - {name: HOME, value: /work/home}
+        - {name: LANE, value: "__LANE__"}
+        - {name: UPSTASH_REDIS_URL, value: "redis://redis:6379/__REDIS_DB__"}
+        - {name: HTTPS_PROXY, value: "http://egress-proxy:3128"}
+        - {name: HTTP_PROXY, value: "http://egress-proxy:3128"}
+        - {name: NO_PROXY, value: "omni-gate,redis,localhost,127.0.0.1,.svc,.cluster.local"}
+        volumeMounts:
+        - {name: results, mountPath: /job}                                   # progress.md, ledger.jsonl, results.jsonl, REPORT.md, inbox/: visible on the host
+        - {name: control, mountPath: /job/SPEC.md, subPath: SPEC.md, readOnly: true}
+        - {name: control, mountPath: /job/START.md, subPath: START.md, readOnly: true}
+        - {name: control, mountPath: /job/control.sha256, subPath: control.sha256, readOnly: true}
+        - {name: control, mountPath: /job/wrapper, subPath: wrapper, readOnly: true}
+        - {name: control, mountPath: /job/pod, subPath: pod, readOnly: true}
+        - {name: control, mountPath: /job/ref, subPath: ref, readOnly: true}
+        - {name: work, mountPath: /work}
+        - {name: tmp, mountPath: /tmp}
+        - {name: exa-key, mountPath: /run/secrets/exa, readOnly: true}
+        resources:
+          requests: {cpu: "1", memory: 1536Mi, ephemeral-storage: 512Mi}
+          limits: {cpu: "3", memory: 3584Mi, ephemeral-storage: 2Gi}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
