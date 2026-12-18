@@ -19,5 +19,8 @@ lab/job/control.sha256
 lab/job/preflight.md
 examples/*/repo/
 
+# Local handoffs/research, never committed
+artifacts/
+
 # Optional local word list read by some tests
 lab/tests/banned-words.local.json
