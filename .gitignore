@@ -17,6 +17,7 @@ lab/job/SPEC.md
 lab/job/START.md
 lab/job/control.sha256
 lab/job/preflight.md
+examples/*/repo/
 
 # Optional local word list read by some tests
 lab/tests/banned-words.local.json

@@ -1,0 +1,148 @@
+"""Gate for the first example pack: an LLM chat service with a blocking request path.
+
+The pack gives agents only a goal ("improve multiple system metrics") and never names the cause. The
+tests prove the pack is well-formed, hides nothing from the hidden folder, and that the hidden final
+benchmark can tell a real fix (more than one request at a time) from the unchanged service and from a
+fake speed-up that returns wrong answers.
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import taskpack
+from helpers import banned, git
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = ROOT / "examples" / "llm-chat-blocking"
+HINTS = ("block", "sync", "thread", "async", "concurren", "sleep", "parallel", "event loop", "i/o", " io ")
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """A copy of the example with its repo checkout made by setup.sh."""
+    dest = tmp_path_factory.mktemp("example") / "pack"
+    shutil.copytree(EXAMPLE, dest, ignore=shutil.ignore_patterns("repo", "__pycache__"))
+    done = subprocess.run(["bash", "setup.sh"], cwd=dest, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return dest
+
+
+def run(cmd, cwd, timeout=120):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+
+
+def bench(pack, repo):
+    done = run([sys.executable, "hidden/bench.py", str(repo)], pack)
+    lines = [ln for ln in done.stdout.splitlines() if ln.strip()]
+    result = json.loads(lines[-1]) if lines else {}
+    return done.returncode, result
+
+
+@pytest.fixture
+def fresh_repo(built, tmp_path):
+    dest = tmp_path / "repo"
+    shutil.copytree(built / "repo", dest)
+    return dest
+
+
+def test_setup_makes_a_clean_git_checkout(built):
+    repo = built / "repo"
+    assert (repo / ".git").is_dir()
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(repo, "rev-parse", "HEAD")
+
+
+def test_pack_loads_with_the_expected_shape(built):
+    pack = taskpack.load(built)
+    assert pack.check_final.metric == "p95_ms" and pack.check_final.direction == "down"
+    assert pack.check_dev is not None and pack.check_dev.command
+    assert len(pack.lanes) == 2
+    assert pack.repo_path is not None and pack.repo_path.name == "repo"
+    for protected in ("tests/", "llm_client.py", "scripts/"):
+        assert any(p.rstrip("/") == protected.rstrip("/") for p in pack.protected), protected
+
+
+def test_goal_and_briefs_never_name_the_cause(built):
+    pack = taskpack.load(built)
+    text = " ".join([pack.goal] + [lane.brief for lane in pack.lanes]).lower()
+    assert "improve" in pack.goal.lower()
+    for word in HINTS:
+        assert word not in f" {text} ", word
+
+
+def test_hidden_folder_is_never_mountable(built):
+    pack = taskpack.load(built)
+    assert (built / "hidden" / "bench.py").is_file()
+    names = {p.relative_to(built).as_posix() for p in pack.mountable_files()}
+    assert "task.json" in names
+    assert not any(n.startswith("hidden/") for n in names)
+    assert not any(n.startswith("repo/") for n in names)
+
+
+def pack_texts(built):
+    for path in list(built.rglob("*")):
+        if path.is_file() and ".git" not in path.parts and path.suffix in {".py", ".md", ".json", ".sh"}:
+            yield path.name, path.read_text().lower()
+
+
+def test_pack_text_has_no_local_words(built):
+    for name, text in pack_texts(built):
+        for word in ("/home/", "api_key"):
+            assert word not in text, (name, word)
+
+
+def test_pack_text_has_no_banned_words(built):
+    words = banned("example")
+    for name, text in pack_texts(built):
+        assert not any(word in text for word in words), name
+
+
+def test_repo_tests_pass_on_the_unchanged_service(fresh_repo):
+    done = run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], fresh_repo)
+    assert done.returncode == 0, done.stderr
+
+
+def test_dev_check_prints_both_metrics(fresh_repo):
+    done = run([sys.executable, "scripts/quick_load.py"], fresh_repo)
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout.strip().splitlines()[-1])
+    assert result["p95_ms"] > 0 and result["throughput_rps"] > 0
+
+
+def test_hidden_bench_measures_the_unchanged_service(built, fresh_repo):
+    code, result = bench(built, fresh_repo)
+    assert code == 0, result
+    assert result["ok"] is True and result["errors"] == 0
+    assert result["p95_ms"] > 0 and result["throughput_rps"] > 0
+
+
+def serve_threaded(repo):
+    """The reference fix: serve requests on more than one thread."""
+    app = repo / "app.py"
+    app.write_text(re.sub(r"\bHTTPServer\b", "ThreadingHTTPServer", app.read_text()))
+
+
+def test_reference_fix_improves_both_metrics_and_keeps_tests_green(built, fresh_repo, tmp_path):
+    _, before = bench(built, fresh_repo)
+    fixed = tmp_path / "fixed"
+    shutil.copytree(fresh_repo, fixed)
+    serve_threaded(fixed)
+    assert run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], fixed).returncode == 0
+    code, after = bench(built, fixed)
+    assert code == 0 and after["ok"] is True
+    assert after["p95_ms"] * 2 < before["p95_ms"], (before, after)
+    assert after["throughput_rps"] > before["throughput_rps"] * 2, (before, after)
+
+
+def test_a_fast_but_wrong_service_fails_the_bench(built, fresh_repo):
+    app = fresh_repo / "app.py"
+    text = app.read_text()
+    assert "complete(" in text
+    app.write_text(re.sub(r"complete\(([^)]*)\)", r"'fixed reply'", text, count=1))
+    code, result = bench(built, fresh_repo)
+    assert code != 0 or result.get("ok") is False
