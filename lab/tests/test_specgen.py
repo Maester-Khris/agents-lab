@@ -32,7 +32,8 @@ def test_the_real_templates_exist_and_have_no_leftover_placeholders(tmp_path):
     written = specgen.render_files(pack(tmp_path), TEMPLATES, out)
     assert sorted(p.name for p in written) == ["SPEC.md", "START.md"]
     for path in written:
-        assert not re.search(r"\$[A-Za-z_{]", path.read_text()), path.name
+        # only shell variables the pod really sets may remain; every template field must be filled
+        assert set(re.findall(r"\$\{?([A-Za-z_]+)", path.read_text())) <= {"LANE", "RUN_MINUTES"}, path.name
 
 
 def test_spec_states_the_goal_lanes_protected_paths_and_checks(tmp_path):
