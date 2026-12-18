@@ -4,17 +4,20 @@
 Usage:
   run_config.py render            # write job/pod/RUN.md from job/run.json
   run_config.py check [--pack DIR] # exit 1 and print every problem if files disagree
-  run_config.py stage PACK_DIR    # copy mountable pack files into job/ref/pack
+  run_config.py stage PACK_DIR    # copy mountable pack files and repo bundle into job/ref
 """
 import json
 import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_JSON = ROOT / "job" / "run.json"
 RUN_MD = ROOT / "job" / "pod" / "RUN.md"
 STAGED_PACK = ROOT / "job" / "ref" / "pack"
+REPO_BUNDLE = ROOT / "job" / "ref" / "repo.bundle"
 WRAPPER_DIR = Path(__file__).resolve().parent.parent / "job" / "wrapper"
 
 REQUIRED_STRINGS = ("agent_model",)
@@ -153,6 +156,71 @@ def do_check(pack_dir=None):
     return 0
 
 
+def _prepare_repo_bundle(pack, tmpdir):
+    """Validate/clone the pack's target repo and create a bundle plus base commit sha.
+
+    The target repo travels into the pod as a git bundle (with no remote configured once
+    cloned) so the agent cannot push commits out to any upstream repository.
+    """
+    if pack.repo_path is not None:
+        check = subprocess.run(
+            ["git", "-C", str(pack.repo_path), "rev-parse", "--git-dir"],
+            capture_output=True,
+            text=True,
+        )
+        if check.returncode != 0:
+            detail = (check.stderr or check.stdout).strip()
+            msg = f"stage: repo '{pack.repo_path}' is not a git checkout"
+            if detail:
+                msg = f"{msg} ({detail})"
+            print(msg, file=sys.stderr)
+            return None, None
+        source_repo = pack.repo_path
+    else:
+        source_repo = tmpdir / "repo"
+        clone = subprocess.run(
+            ["git", "clone", "--quiet", pack.repo_url, str(source_repo)],
+            capture_output=True,
+            text=True,
+        )
+        if clone.returncode != 0:
+            detail = (clone.stderr or clone.stdout).strip()
+            print(f"stage: failed to clone repo '{pack.repo_url}': {detail}", file=sys.stderr)
+            return None, None
+        checkout = subprocess.run(
+            ["git", "-C", str(source_repo), "checkout", "--quiet", pack.repo_ref],
+            capture_output=True,
+            text=True,
+        )
+        if checkout.returncode != 0:
+            detail = (checkout.stderr or checkout.stdout).strip()
+            print(f"stage: failed to check out repo ref '{pack.repo_ref}': {detail}", file=sys.stderr)
+            return None, None
+
+    head = subprocess.run(
+        ["git", "-C", str(source_repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+    )
+    base_sha = head.stdout.strip()
+    if head.returncode != 0 or not base_sha:
+        detail = (head.stderr or head.stdout).strip()
+        print(f"stage: cannot resolve HEAD for repo '{source_repo}': {detail}", file=sys.stderr)
+        return None, None
+
+    tmp_bundle = tmpdir / "repo.bundle"
+    bundled = subprocess.run(
+        ["git", "-C", str(source_repo), "bundle", "create", str(tmp_bundle), "--all"],
+        capture_output=True,
+        text=True,
+    )
+    if bundled.returncode != 0:
+        detail = (bundled.stderr or bundled.stdout).strip()
+        print(f"stage: failed to create bundle for repo '{source_repo}': {detail}", file=sys.stderr)
+        return None, None
+    return base_sha, tmp_bundle
+
+
 def do_stage(pack_dir):
     try:
         pack = _load_pack(pack_dir)
@@ -160,20 +228,36 @@ def do_stage(pack_dir):
         print(f"stage: cannot load pack '{pack_dir}': {exc}", file=sys.stderr)
         return 1
 
-    # Refuse symlinked stage directory so host files cannot be overwritten or leaked.
+    # Refuse symlinked stage targets so host files cannot be overwritten or leaked.
     if STAGED_PACK.is_symlink():
         print(f"stage: refusing symlink at {_rel(STAGED_PACK)}", file=sys.stderr)
         return 1
-    if STAGED_PACK.exists():
-        shutil.rmtree(STAGED_PACK)
-    STAGED_PACK.mkdir(parents=True, exist_ok=True)
+    if REPO_BUNDLE.is_symlink():
+        print(f"stage: refusing symlink at {_rel(REPO_BUNDLE)}", file=sys.stderr)
+        return 1
 
-    # pack.mountable_files() excludes hidden/ (final host-only checks) and symlinks.
-    for src in pack.mountable_files():
-        rel = src.relative_to(pack.root)
-        dst = STAGED_PACK / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+    # Validate the target repo and build the bundle in a temp directory before changing anything in job/ref.
+    with tempfile.TemporaryDirectory() as tmp:
+        base_sha, tmp_bundle = _prepare_repo_bundle(pack, Path(tmp))
+        if base_sha is None or tmp_bundle is None:
+            return 1
+
+        if STAGED_PACK.exists():
+            shutil.rmtree(STAGED_PACK)
+        STAGED_PACK.mkdir(parents=True, exist_ok=True)
+
+        # pack.mountable_files() excludes hidden/ (final host-only checks), the repo dir, .git/, and symlinks.
+        for src in pack.mountable_files():
+            rel = src.relative_to(pack.root)
+            dst = STAGED_PACK / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        (STAGED_PACK / "BASE").write_text(f"{base_sha}\n")
+
+        REPO_BUNDLE.parent.mkdir(parents=True, exist_ok=True)
+        if REPO_BUNDLE.exists():
+            REPO_BUNDLE.unlink()
+        shutil.copy2(tmp_bundle, REPO_BUNDLE)
     return 0
 
 

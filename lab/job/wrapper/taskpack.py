@@ -87,21 +87,46 @@ class TaskPack:
         return False
 
     def mountable_files(self) -> list[Path]:
-        """Return every regular file under the pack dir except anything in hidden/.
+        """Return every regular file under the pack dir except hidden/, the target repo, and .git/.
 
         hidden/ holds the host-only final check and grading assets, so it must never be
-        mounted into the agent sandbox. Symlinks are never followed so a link inside the
-        pack cannot smuggle hidden/ or host files into the sandbox.
+        mounted into the agent sandbox. When repo.path points inside the pack, the target
+        repo travels as a git bundle with no remote rather than as loose files, and any
+        .git directory is excluded anywhere. Symlinks are never followed so a link inside
+        the pack cannot smuggle hidden/ or host files into the sandbox.
         """
+        root_norm = Path(os.path.normpath(self.root))
+        repo_norm: Path | None = None
+        if self.repo_path is not None:
+            candidate_repo = Path(os.path.normpath(self.repo_path))
+            try:
+                candidate_repo.relative_to(root_norm)
+            except ValueError:
+                repo_norm = None
+            else:
+                if candidate_repo != root_norm:
+                    repo_norm = candidate_repo
+
         files: list[Path] = []
         for dirpath, dirnames, filenames in os.walk(self.root, topdown=True, followlinks=False):
             here = Path(dirpath)
-            dirnames[:] = sorted(
-                d for d in dirnames
-                if not (here == self.root and d == "hidden") and not (here / d).is_symlink()
-            )
+            here_norm = Path(os.path.normpath(dirpath))
+            kept_dirs: list[str] = []
+            for d in sorted(dirnames):
+                if d == ".git":
+                    continue
+                if here_norm == root_norm and d == "hidden":
+                    continue
+                if repo_norm is not None and (here_norm / d) == repo_norm:
+                    continue
+                if (here / d).is_symlink():
+                    continue
+                kept_dirs.append(d)
+            dirnames[:] = kept_dirs
             for fname in sorted(filenames):
-                if here == self.root and fname == "hidden":
+                if here_norm == root_norm and fname == "hidden":
+                    continue
+                if repo_norm is not None and (here_norm / fname) == repo_norm:
                     continue
                 candidate = here / fname
                 if not candidate.is_symlink() and candidate.is_file():

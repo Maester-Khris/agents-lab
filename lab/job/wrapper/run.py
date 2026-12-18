@@ -238,7 +238,7 @@ def preflight():
     script = ROOT / "pod" / "preflight.py"
     if not script.exists():
         return True
-    done = subprocess.run(["bash", "-c", '. "$0" && exec python3 "$1"', str(ROOT / "pod/eval-env.sh"), str(script)],
+    done = subprocess.run([sys.executable, str(script)],
                           cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
     (ROOT / "preflight.md").write_text(done.stdout + (f"\n## stderr (tail)\n{done.stderr[-2000:]}\n" if done.returncode else ""))
     print(done.stdout, flush=True)

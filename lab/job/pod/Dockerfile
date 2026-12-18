@@ -1,4 +1,4 @@
-# Build inside the cluster node so the image is stored once:  minikube image build -p agent -t triage-agent:local pod/
+# Build inside the cluster node so the image is stored once:  minikube image build -p agent -t lab-agent:local pod/
 # (prep.sh puts requirements.txt, minus the heavy eval-only package, next to this file first).
 FROM node:22-slim AS cli
 RUN npm install -g @anthropic-ai/claude-code@2.1.345
