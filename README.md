@@ -15,6 +15,7 @@ The pack's `hidden/` folder is never mounted in the pod. The repo reaches the po
 
 ## Layout
 
+- `examples/` example task packs (`llm-chat-blocking`: a small chat service with a hidden blocking path)
 - `lab/host/` director, launcher (`launch.sh`) and run settings
 - `lab/job/wrapper/` task pack loader, hook, preflight, report gate, spec generator
 - `lab/job/pod/` rules and tools inside the pod
@@ -29,4 +30,4 @@ Some tests read an optional, untracked word list (`lab/tests/banned-words.local.
 
 ## Status
 
-The lab is tested. Planned: an example task pack (an LLM chat service with a blocking-IO problem), then a cloud director on Cloud Run with Terraform.
+The lab is tested, and the first example task pack is in (`examples/llm-chat-blocking`, an LLM chat service with a blocking-IO problem). Planned: a cloud director on Cloud Run with Terraform.
