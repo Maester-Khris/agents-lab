@@ -10,7 +10,7 @@ Run this loop until time is nearly up (`$$RUN_MINUTES` minutes in total):
 4. Test the change in `/work/repo` with `$dev_command` (or your own tests) against the unchanged baseline, and append results to `/job/results.jsonl` as one JSON object per line.
 5. Pass long runs to `python3 /job/wrapper/job.py start NAME -- <cmd>` and wait once with `python3 /job/wrapper/job.py wait NAME`.
 6. Tell the other researcher what is useful with `python3 /job/pod/finding.py add --file /job/findings.jsonl --finding "..." --evidence <file> --try "..."`.
-7. Record the outcome with `python3 /job/pod/ledger.py set --file /job/ledger.jsonl --id <id> --status supported|refuted|inconclusive --result "..."`.
+7. Record the outcome with `python3 /job/pod/ledger.py set --file /job/ledger.jsonl --id <id> --status supported|refuted|inconclusive --result "..." --sample-n <samples> --draws <repeats>`. `supported` or `refuted` needs at least 40 samples and at least 3 draws; with fewer it is recorded as `inconclusive`.
 8. Rewrite `/job/REPORT.md`.
 
 ## Finishing and Limits

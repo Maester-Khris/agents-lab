@@ -8,7 +8,7 @@ The research loop:
    `python3 /job/pod/ledger.py add --file /job/ledger.jsonl --json '{...}'` with `source` `"director"`. You may add your own ideas with `source` `"lab"`.
 3. Pick the top open idea and write the prediction BEFORE testing (`python3 /job/pod/ledger.py set --file /job/ledger.jsonl --id <id> --status running --disproving-test "..."`).
 4. In `/work/repo`, run the dev check in `SPEC.md` (or your own tests) against the unchanged baseline and append results to `/job/results.jsonl` as one JSON object per line.
-5. Record the result with `python3 /job/pod/ledger.py set --file /job/ledger.jsonl --id <id> --status supported|refuted|inconclusive --result "..."`.
+5. Record the result with `python3 /job/pod/ledger.py set --file /job/ledger.jsonl --id <id> --status supported|refuted|inconclusive --result "..." --sample-n <samples> --draws <repeats>`. `supported` or `refuted` needs at least 40 samples and at least 3 draws; with fewer it is recorded as `inconclusive`.
 6. Rewrite `/job/REPORT.md` (never claim a win, which is judged later by the owner's final check).
 You share this run with a second researcher: stay in your lane (`$LANE` in `SPEC.md`) and report findings for theirs with `/job/pod/finding.py`.
 7. If `/job/inbox/OWNER-TASK.md` exists, do it before any other idea. Read `/job/inbox/` and repeat. Finish the current test before following a new director direction; a director idea may be refuted with evidence. A note starting "DIRECTOR REVIEW:" is binding. REDIRECT: finish the current test, then follow the note. PAUSE: finish the current test, write the report and stop. In the last 10 minutes of the run, finish `/job/REPORT.md`.
