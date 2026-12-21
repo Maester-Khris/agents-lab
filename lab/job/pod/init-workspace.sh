@@ -19,8 +19,8 @@ if [ ! -d "$work/repo/.git" ]; then
   git -C "$work/repo" remote remove origin
 fi
 cd "$work/repo"
-git config user.name "autonomous-agent"
-git config user.email "agent@localhost"
+git config user.name "Mr. Khris-agents"
+git config user.email "99334316+Maester-Khris@users.noreply.github.com"
 # A fresh clone of the bundle may have no HEAD yet: nothing to save.
 if [ -d "$results" ] && git rev-parse --quiet --verify HEAD >/dev/null; then
   if [ -n "$(git rev-list "$base..HEAD")" ]; then
