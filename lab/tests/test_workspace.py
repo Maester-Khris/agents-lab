@@ -255,3 +255,13 @@ def test_bad_text_and_permissions_are_refusals_that_lose_nothing(ws):
     with pytest.raises(WorkspaceError) as refused:
         ws.submit()
     str(refused.value).encode("utf-8")
+
+
+def test_a_command_cannot_pass_itself_off_as_a_broken_sandbox(brief_dir, tmp_path):
+    w = Workspace(brief_dir, tmp_path / "ws")
+    w.clone()
+    for command in ("echo 'bwrap: x' >&2; exit 1", "echo 'bwrap: x' >&2; kill -9 $$"):
+        out = w.run(command)
+        assert out["exit_code"] != 0 and "bwrap: x" in out["stderr"]
+    with pytest.raises(verdict.SandboxUnavailableError):
+        verdict._run_sandboxed("true", tmp_path / "missing", timeout=30)
