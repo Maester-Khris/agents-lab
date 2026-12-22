@@ -22,6 +22,7 @@ import taskpack  # noqa: E402
 REPO = Path(os.environ.get("AGENT_REPO", "/work/repo"))
 BRANCH = "tmp/agent-work"
 MAX_COMMITS = 6
+MAX_ROW_ERRORS = 4
 SECTIONS = ("## 1.", "## 2.", "## 3.", "## 4.", "## 5.", "## 6.", "## 7.")
 VALID_STATUSES = ("supported", "refuted", "inconclusive")
 SECRETISH = re.compile(r"(sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._-]{20,}|[A-Z][A-Z0-9_]*(API_KEY|SECRET|TOKEN)\b)")
@@ -94,13 +95,49 @@ def check_repo(git=git, protected=None, base=None):
     return problems
 
 
+def _check_result_rows(results_path, by_id, has_ledger):
+    """Verify every non-blank line in results.jsonl is a JSON object tied to a non-proposed ledger id."""
+    row_problems = []
+    for idx, raw in enumerate(results_path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row_problems.append(f"results.jsonl line {idx} is invalid JSON")
+            continue
+        if not isinstance(row, dict):
+            row_problems.append(f"results.jsonl line {idx} is not a JSON object")
+            continue
+        idea = row.get("idea")
+        if not isinstance(idea, str) or not idea.strip():
+            row_problems.append(f'results.jsonl line {idx} lacks a string "idea"')
+            continue
+        if has_ledger:
+            entry = by_id.get(idea)
+            if entry is None:
+                row_problems.append(f"results.jsonl line {idx}: idea '{idea}' is not in ledger.jsonl")
+            elif entry.get("status") == "proposed":
+                row_problems.append(f"results.jsonl line {idx}: idea '{idea}' is still 'proposed' in ledger.jsonl")
+    if len(row_problems) <= MAX_ROW_ERRORS:
+        return row_problems
+    extra = len(row_problems) - MAX_ROW_ERRORS
+    return [*row_problems[:MAX_ROW_ERRORS], f"results.jsonl has {extra} more problem(s)"]
+
+
 def check_results_and_ledger(root):
-    """Require non-empty results.jsonl and at least one tested non-seed entry in ledger.jsonl."""
+    """Require non-empty results.jsonl tied to ledger.jsonl and at least one tested non-seed entry."""
     problems = []
     results = root / "results.jsonl"
-    if not results.is_file() or not any(line.strip() for line in results.read_text(encoding="utf-8").splitlines()):
+    has_results = results.is_file() and any(
+        line.strip() for line in results.read_text(encoding="utf-8").splitlines()
+    )
+    if not has_results:
         problems.append("results.jsonl is missing or empty")
+
     ledger = root / "ledger.jsonl"
+    by_id = {}
     if not ledger.is_file():
         problems.append("ledger.jsonl is missing")
     else:
@@ -110,9 +147,13 @@ def check_results_and_ledger(root):
             if not line:
                 continue
             try:
-                entries.append(json.loads(line))
+                entry = json.loads(line)
             except ValueError:
                 problems.append(f"ledger.jsonl line {idx} is invalid JSON")
+                continue
+            entries.append(entry)
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                by_id[entry["id"]] = entry
         has_tested = any(
             isinstance(e, dict)
             and e.get("source")
@@ -122,6 +163,9 @@ def check_results_and_ledger(root):
         )
         if not has_tested:
             problems.append("ledger.jsonl has no non-seed entry with status supported, refuted or inconclusive")
+
+    if has_results:
+        problems.extend(_check_result_rows(results, by_id, ledger.is_file()))
     return problems
 
 
@@ -143,7 +187,7 @@ def demo():
         (root / "REPORT.md").write_text("\n".join(f"{s} x" for s in SECTIONS))
         found = check(root, lambda: [])
         assert any("results.jsonl" in p for p in found) and any("ledger.jsonl" in p for p in found)
-        (root / "results.jsonl").write_text('{"p95_ms": 12}\n')
+        (root / "results.jsonl").write_text('{"idea": "D1", "p95_ms": 12}\n')
         (root / "ledger.jsonl").write_text('{"id": "L1", "source": "seed", "status": "refuted"}\n')
         assert any("non-seed" in p for p in check(root, lambda: []))
         (root / "ledger.jsonl").write_text(
@@ -158,7 +202,7 @@ def demo():
         assert check(root, lambda: []) == []
         (root / "results.jsonl").write_text("")
         assert any("results.jsonl" in p for p in check(root, lambda: []))
-        (root / "results.jsonl").write_text('{"p95_ms": 12}\n')
+        (root / "results.jsonl").write_text('{"idea": "D1", "p95_ms": 12}\n')
         (root / "REPORT.md").write_text("\n".join(f"{s} x" for s in SECTIONS) + "\nKEY=sk-abcdefghijklmnopqrstuv")
         assert any("key-like" in p for p in check(root, lambda: []))
     fake = lambda *a: (0, {"rev-parse": BRANCH, "rev-list": "9", "diff": "tests/test_app.py", "log": "Co-Authored-By: x"}[a[0]])

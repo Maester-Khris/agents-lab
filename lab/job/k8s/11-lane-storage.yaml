@@ -1,0 +1,30 @@
+# Per-lane read-write storage: the lane's results-<lane> subfolder appears through `minikube mount`
+# (progress.md, .agent-state, REPORT.md, notes). Pods use it through a PVC, which the restricted Pod Security
+# profile allows (a pod-level hostPath it does not).
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: __NAMESPACE__-results-__LANE__}
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: __NAMESPACE__, name: results-__LANE__}
+  hostPath: {path: /mnt/job/results-__LANE__, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: results-__LANE__, namespace: __NAMESPACE__}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: __NAMESPACE__-results-__LANE__
+  resources: {requests: {storage: 5Gi}}
+---
+# the repo clone, and the agent's home: lives inside the node, survives pod restarts, not visible on the host
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: workspace-__LANE__, namespace: __NAMESPACE__}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 3Gi}}

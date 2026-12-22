@@ -47,7 +47,7 @@ def check_root(tmp_path, ledger_entries, report=True):
     shutil.copy(JOB / "wrapper" / "taskpack.py", wrapper)
     if report:
         (tmp_path / "REPORT.md").write_text("\n".join(f"## {n}. x" for n in range(1, 8)))
-    (tmp_path / "results.jsonl").write_text('{"p95_ms": 12}\n')
+    (tmp_path / "results.jsonl").write_text('{"p95_ms": 12, "idea": "D1-1"}\n')
     (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ledger_entries))
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_report as c; from pathlib import Path; "
             "print(c.check(Path(sys.argv[2]), lambda: []))")
@@ -119,6 +119,43 @@ def test_every_launch_starts_from_the_base_commit(tmp_path):
     assert "earlier run" in (tmp_path / "out/earlier-commits.patch").read_text()
     assert "not committed" in (tmp_path / "out/earlier-uncommitted.patch").read_text()
     assert "origin" not in git(repo, "remote")  # no remote, so no push is possible
+
+
+def test_a_new_run_inherits_nothing_from_the_workspace(tmp_path):
+    source = tmp_path / "source"
+    base = make_repo(source)
+    ref, work, out = tmp_path / "ref", tmp_path / "work", tmp_path / "out"
+    bundle(source, ref / "repo.bundle")
+    (ref / "pack").mkdir()
+    (ref / "pack" / "BASE").write_text(base + "\n")
+    out.mkdir()
+    repo = work / "repo"
+    env = {"PATH": "/usr/bin:/bin", "WORK": str(work), "REF": str(ref), "RESULTS": str(out)}
+    init = lambda run_id: subprocess.run(["sh", str(JOB / "pod/init-workspace.sh")], env={**env, "RUN_ID": run_id},
+                                         check=True, capture_output=True, timeout=120)
+    init("run-1")
+    (repo / "src/app.py").write_text("not committed")
+    init("run-1")  # a restart inside one run still saves the leftover work
+    assert "not committed" in (out / "earlier-uncommitted.patch").read_text()
+
+    (out / "earlier-uncommitted.patch").unlink()
+    (repo / "src/app.py").write_text("committed answer")
+    git(repo, "commit", "-qam", "earlier run")
+    git(repo, "stash", "list")
+    (repo / "src/app.py").write_text("uncommitted answer")
+    (work / "home/memory.md").write_text("answer")
+    (work / ".notes").write_text("answer")
+    (repo / ".git/hooks/post-checkout").write_text("#!/bin/sh\ntouch hooked\n")
+    (repo / ".git/hooks/post-checkout").chmod(0o755)
+    (work / "locked").mkdir()
+    (work / "locked/answer").write_text("answer")
+    (work / "locked").chmod(0o500)
+    init("run-2")
+    assert git(repo, "rev-parse", "HEAD") == base and git(repo, "status", "--porcelain") == ""
+    assert not list(out.iterdir())  # nothing from the earlier run is handed to the new one
+    for gone in ("home/memory.md", ".notes", "locked", "repo/hooked", "repo/.git/hooks/post-checkout"):
+        assert not (work / gone).exists(), gone
+    assert "answer" not in git(repo, "log", "--all", "--format=%s%n", "-p")
 
 
 def test_no_application_words_in_the_pod_runtime():

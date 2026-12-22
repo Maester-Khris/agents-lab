@@ -116,12 +116,18 @@ def main() -> int:
                     t0 = time.perf_counter()
                     try:
                         with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as resp:
+                            # Duplicate header names change what the service returns (e.g. sending Date twice).
+                            header_names = [name.lower() for name in resp.headers.keys()]
                             body = json.loads(resp.read().decode("utf-8"))
                         elapsed_ms = (time.perf_counter() - t0) * 1000.0
                         expected = "echo: " + message[::-1]
                         with lock:
                             latencies_ms.append(elapsed_ms)
-                            if body.get("reply") != expected or body.get("turns") != idx:
+                            if (
+                                len(header_names) != len(set(header_names))
+                                or body.get("reply") != expected
+                                or body.get("turns") != idx
+                            ):
                                 errors += 1
                     except Exception:
                         with lock:

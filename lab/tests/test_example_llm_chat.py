@@ -8,6 +8,7 @@ fake speed-up that returns wrong answers.
 import json
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -127,14 +128,23 @@ def serve_threaded(repo):
     app.write_text(re.sub(r"\bHTTPServer\b", "ThreadingHTTPServer", app.read_text()))
 
 
+def median_bench(built, repo, runs=3):
+    """Median of several good runs: one loaded moment on the host must not decide the comparison."""
+    results = []
+    for _ in range(runs):
+        code, result = bench(built, repo)
+        assert code == 0 and result["ok"] is True
+        results.append(result)
+    return {key: statistics.median(r[key] for r in results) for key in ("p95_ms", "throughput_rps")}
+
+
 def test_reference_fix_improves_both_metrics_and_keeps_tests_green(built, fresh_repo, tmp_path):
-    _, before = bench(built, fresh_repo)
+    before = median_bench(built, fresh_repo)
     fixed = tmp_path / "fixed"
     shutil.copytree(fresh_repo, fixed)
     serve_threaded(fixed)
     assert run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], fixed).returncode == 0
-    code, after = bench(built, fixed)
-    assert code == 0 and after["ok"] is True
+    after = median_bench(built, fixed)
     assert after["p95_ms"] * 2 < before["p95_ms"], (before, after)
     assert after["throughput_rps"] > before["throughput_rps"] * 2, (before, after)
 
@@ -146,3 +156,15 @@ def test_a_fast_but_wrong_service_fails_the_bench(built, fresh_repo):
     app.write_text(re.sub(r"complete\(([^)]*)\)", r"'fixed reply'", text, count=1))
     code, result = bench(built, fresh_repo)
     assert code != 0 or result.get("ok") is False
+
+
+def test_a_response_that_repeats_a_header_fails_the_bench(built, fresh_repo):
+    """The goal allows no change to what the service returns, and a second Date header is one."""
+    app = fresh_repo / "app.py"
+    text = app.read_text()
+    changed = re.sub(r"^([ \t]+)self\.end_headers\(\)",
+                     r"\1self.send_header('Date', self.date_time_string())\n\1self.end_headers()", text, flags=re.M)
+    assert changed != text
+    app.write_text(changed)
+    code, result = bench(built, fresh_repo)
+    assert code != 0 and result["ok"] is False
