@@ -2,8 +2,8 @@
 import os
 import shutil
 import sys
-import tempfile
 import threading
+import uuid
 from pathlib import Path
 
 _LAB = Path(__file__).resolve().parent.parent
@@ -68,7 +68,7 @@ class Workspace:
             done = verdict._git(["clone", "-q", "--bare", str(self.brief / "repo.bundle"), str(self.git_dir)])
             if done.returncode:
                 raise WorkspaceError(f"clone failed: {done.stderr.decode(errors='replace').strip()}")
-        for stale in ("index", "index.lock"):
+        for stale in ("index", "index.lock", "HEAD.lock"):
             (self.git_dir / stale).unlink(missing_ok=True)
         partial.mkdir()
         self._git("checkout", "-q", "-f", "--detach", self.base, tree=partial)
@@ -76,8 +76,16 @@ class Workspace:
             saved = self.git_dir / "restore.patch"
             saved.write_bytes(patch)
             self._git("apply", "--binary", str(saved), tree=partial)
-        _remove(self.repo)
+        # The old tree is moved aside first and deleted afterwards: a run can build one too deep to delete, and that
+        # must not leave a half-deleted checkout behind.
+        old = self.repo.with_name(f"repo.old-{uuid.uuid4().hex}")
+        if self.repo.is_dir():
+            self.repo.rename(old)
         partial.rename(self.repo)
+        try:
+            _remove(old)
+        except (OSError, RecursionError):
+            pass  # ponytail: left on disk; the lane folder is thrown away with the run
 
     def _need_clone(self):
         if not self.repo.is_dir():
@@ -177,7 +185,7 @@ class Workspace:
             (self.git_dir / stale).unlink(missing_ok=True)
         self._git("read-tree", self.base)
         self._git("add", "-A")
-        diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames")
+        diff = ("diff", "--cached", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames")
         return (self._git(*diff, "--binary", self.base, "--"),
                 self._git(*diff, "--name-only", "-z", self.base, "--"))
 

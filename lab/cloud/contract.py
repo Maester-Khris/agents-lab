@@ -4,6 +4,7 @@ The full rules are in the contract spec: run log nodes and shapes, outcomes, res
 """
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -15,8 +16,11 @@ from workspace import Workspace
 DIRECTOR = "director"
 OUTCOMES = {"completed", "failed", "out_of_budget", "infra_error", "stale"}
 MODEL_RESPONSE = {"content", "tool_calls", "usage", "finish_reason"}
-TOOL_RESPONSE = {"ok", "result", "error", "workspace_sha"}
+TOOL_RESPONSE = {"tool", "ok", "result", "error", "workspace_sha"}
 SPILLED = {"pointer", "bytes", "sha256"}
+# A spilled tool response keeps what resume and the log check read.
+SPILLED_TOOL = SPILLED | {"tool", "ok", "workspace_sha"}
+CHANGES_FILES = {"write", "run", "submit"}
 
 # (messages, tools, max_output_tokens) -> {content, tool_calls: [{name, args}], usage, finish_reason}
 Complete = Callable[[list, list, int], Awaitable[dict]]
@@ -33,6 +37,11 @@ class Model:
     max_output_tokens: int
     in_micro_usd_per_1m: int
     out_micro_usd_per_1m: int
+
+    def __post_init__(self):
+        # A free or unlimited model would make the reserve meaningless; give a free one a nominal price.
+        if min(self.max_output_tokens, self.in_micro_usd_per_1m, self.out_micro_usd_per_1m) <= 0:
+            raise ValueError("max_output_tokens and both prices must be above 0")
 
 
 @dataclass(frozen=True)
@@ -75,42 +84,55 @@ def micro_usd(prompt: int, output: int, *, in_micro_usd_per_1m: int, out_micro_u
 
 def reserve_micro_usd(messages: list, tools: list, max_output_tokens: int, **rates: int) -> int:
     """An upper bound before the call: a token is at least one byte, plus room for the provider's own framing."""
-    text = json.dumps([messages, tools], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return micro_usd(len(text.encode("utf-8")) + 1000, max_output_tokens, **rates)
+    # Escaped to ASCII: never shorter than the text a provider counts, and it cannot fail on a lone surrogate.
+    text = json.dumps([messages, tools], sort_keys=True, separators=(",", ":"))
+    return micro_usd(len(text) + 1000, max_output_tokens, **rates)
 
 
 class FakeModel:
-    """A scripted model. An entry is reply text, one tool call {name, args}, a list of calls, or an exception."""
+    """A scripted model. An entry is reply text, one tool call {name, args}, a list of calls, a dict of response fields
+    to override (such as usage), or an exception."""
 
     def __init__(self, script: list):
         self.script, self.calls = list(script), []
 
     async def __call__(self, messages: list, tools: list, max_output_tokens: int) -> dict:
-        self.calls.append({"messages": messages, "tools": tools, "max_output_tokens": max_output_tokens})
+        self.calls.append(copy.deepcopy(
+            {"messages": messages, "tools": tools, "max_output_tokens": max_output_tokens}))
         entry = self.script.pop(0)
         if isinstance(entry, BaseException):
             raise entry
-        calls = [entry] if isinstance(entry, dict) else entry if isinstance(entry, list) else []
+        override = entry if isinstance(entry, dict) and "name" not in entry else {}
+        calls = [entry] if isinstance(entry, dict) and not override else entry if isinstance(entry, list) else []
         content = entry if isinstance(entry, str) else ""
         return {"content": content, "tool_calls": calls, "finish_reason": "tool_calls" if calls else "stop",
-                "usage": {"prompt_tokens": 100, "completion_tokens": max(1, len(content) // 4)}}
+                "usage": {"prompt_tokens": 100, "completion_tokens": max(1, len(content) // 4)}, **override}
 
 
 def check_lane_log(events: list[dict], result: LaneResult) -> None:
     """Both the real researcher and the fake one must leave a log that passes this."""
     assert result.outcome in OUTCOMES, f"unknown outcome {result.outcome!r}"
     mine = [e for e in events if e["node"] == lane_node(result.lane_id)]
+    assert mine or result.outcome != "completed", "a completed lane has no events"
+    submitted = None
     for number, event in enumerate(mine):
         assert type(event["step"]) is int and event["step"] == number, f"step {event['step']!r}, expected {number}"
         assert event["kind"] in ("model", "tool"), f"kind {event['kind']!r} in a lane"
-        if event["state"] == "started":
-            assert result.outcome != "completed", f"step {number} is still started in a completed lane"
-            continue
-        response = event["response"]
-        want = MODEL_RESPONSE if event["kind"] == "model" else TOOL_RESPONSE
-        assert set(response) in (want, SPILLED), f"response of step {number} has {sorted(response)}"
         if event["kind"] == "model":
             assert event["attempt_micro_usd"] > 0 and event["reserved_micro_usd"] > 0, f"no reserve at step {number}"
-    if result.patch_sha256 is not None:
-        seen = {e["response"].get("workspace_sha") for e in mine if e["state"] == "done" and e["kind"] == "tool"}
-        assert result.patch_sha256 in seen, "patch_sha256 is not a snapshot in the log"
+        if event["state"] == "started":
+            assert result.outcome != "completed" and number == len(mine) - 1, f"step {number} is still started"
+            continue
+        response = event["response"]
+        shapes = (MODEL_RESPONSE, SPILLED) if event["kind"] == "model" else (TOOL_RESPONSE, SPILLED_TOOL)
+        assert set(response) in shapes, f"response of step {number} has {sorted(response)}"
+        if event["kind"] == "tool":
+            if response["tool"] in CHANGES_FILES:
+                assert response["workspace_sha"], f"no snapshot after step {number}"
+            if response["tool"] == "submit" and response["ok"]:
+                submitted = response["workspace_sha"]
+    patch = (result.patch_path, result.patch_sha256)
+    assert (None in patch) == (patch == (None, None)) and (result.patch_bytes > 0) <= (None not in patch), \
+        "patch path, hash and size disagree"
+    if result.outcome != "stale":  # a new owner may have gone further
+        assert result.patch_sha256 == submitted, "the patch is not the last successful submit"

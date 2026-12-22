@@ -18,7 +18,7 @@ def test_money_is_rounded_up_in_whole_millionths():
     assert micro_usd(1, 0, **rates) == 1
     assert micro_usd(0, 0, **rates) == 0
     messages, tools = [{"role": "user", "content": "é"}], []
-    size = len(json.dumps([messages, tools], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode())
+    size = len(json.dumps([messages, tools], sort_keys=True, separators=(",", ":")))
     assert reserve_micro_usd(messages, tools, 100, **rates) == micro_usd(size + 1000, 100, **rates)
 
 
