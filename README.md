@@ -1,6 +1,6 @@
 # agents-lab
 
-An application-agnostic harness for long-running research agents. Give it a repo and a goal. Agents work in a sandboxed local cluster (minikube); a check they cannot read grades the result.
+An application-agnostic harness for long-running research agents. Give it a repo and a goal. Agents work in a sandboxed local cluster (minikube); a check they are not shown grades the result.
 
 ## How it works
 
@@ -11,7 +11,7 @@ A **task pack** (`task.json` in a folder) describes the job:
 - a visible dev check and a hidden final check (command, metric, direction)
 - one to four lanes, each with a brief, and caps on time, runner requests and model calls
 
-The pack's `hidden/` folder is never mounted in the pod. The repo reaches the pod as a git bundle on a work branch with no remote, so nothing can be pushed. `SPEC.md` and `START.md`, the documents the agents read, are generated from the pack and never contain the final check's command.
+The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the host, from the saved patch, in a sandbox without network. One limit: the candidate's code runs in the same sandbox as the hidden check, so hostile code could read the check or fake its output. A separate verifier is planned. The repo reaches the pod as a git bundle on a work branch with no remote, so nothing can be pushed. `SPEC.md` and `START.md`, the documents the agents read, are generated from the pack and never contain the final check's command.
 
 ## Layout
 
