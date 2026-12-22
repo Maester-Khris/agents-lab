@@ -30,12 +30,12 @@ class VerifierError(Exception):
 
 
 class Verifier:
-    def __init__(self, holdout_dir, bundle, store, run_id, *, max_dev=5, repeats=3, timeout=600):
+    def __init__(self, holdout_dir, bundle, store, run_id, *, max_dev=5, repeats=3, timeout=600, fence=0):
         holdout = Path(holdout_dir)
         self.pack = taskpack.load(holdout)
         self.base = (holdout / "BASE").read_text().strip()
         self.bundle, self.store, self.run_id = Path(bundle), store, run_id
-        self.max_dev, self.repeats, self.timeout = max_dev, repeats, timeout
+        self.max_dev, self.repeats, self.timeout, self.fence = max_dev, repeats, timeout, fence
         self._lock = threading.Lock()  # one grading at a time: the count and the write stay together
 
     def _events(self, node):
@@ -64,18 +64,20 @@ class Verifier:
             taken = len(seen) + (step is None)
             if step is None and len(seen) >= self.max_dev:
                 raise DevLimit(f"all {self.max_dev} dev checks are used")
-            event = self.store.begin(self.run_id, DEV, digest, "tool", {"patch": digest})
+            event = self.store.begin(self.run_id, DEV, digest, "tool", {"patch": digest}, fence=self.fence)
             if event["state"] != "done":
                 result = self._grade(patch, final=False)
                 event = self.store.finish(self.run_id, DEV, digest,
-                                          {"passed": result["verdict"] == "pass", "reason": result["reason"]})
+                                          {"passed": result["verdict"] == "pass", "reason": result["reason"]},
+                                          fence=self.fence)
             return {**event["response"], "remaining": max(0, self.max_dev - taken)}
 
     def final(self, patch: bytes) -> str:
         digest = hashlib.sha256(patch).hexdigest()
         with self._lock:
             # One fixed step with the patch in the request: the log itself refuses a second patch (Conflict).
-            event = self.store.begin(self.run_id, FINAL, "final", "tool", {"patch": digest})
+            event = self.store.begin(self.run_id, FINAL, "final", "tool", {"patch": digest}, fence=self.fence)
             if event["state"] != "done":
-                event = self.store.finish(self.run_id, FINAL, "final", self._grade(patch, final=True))
+                event = self.store.finish(self.run_id, FINAL, "final", self._grade(patch, final=True),
+                                          fence=self.fence)
             return "pass" if event["response"]["verdict"] == "pass" else "fail"

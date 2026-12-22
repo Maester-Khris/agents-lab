@@ -2,6 +2,7 @@
 import os
 import shutil
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -34,6 +35,7 @@ class Workspace:
         root = Path(root).resolve()
         self.repo, self.git_dir, self.patch = root / "repo", root / "git", root / "submission.patch"
         self._runner = runner
+        self.sandbox_error = None  # set when the sandbox itself failed: callers never decide that from a message
         self._lock = threading.Lock()
 
     def _git(self, *args, tree=None):
@@ -48,18 +50,34 @@ class Workspace:
         with self._lock:
             if self.repo.is_dir():
                 return "already cloned; your edits are kept"
-            # The checkout gets its name only once it is complete, so a clone that died is done again.
-            partial = self.repo.with_name("repo.partial")
-            for leftover in (self.git_dir, partial):
-                shutil.rmtree(leftover, ignore_errors=True)
-            self.repo.parent.mkdir(parents=True, exist_ok=True)
+            self._checkout(b"")
+            return f"cloned at {self.base[:12]}"
+
+    def restore(self, patch: bytes) -> None:
+        """Make the checkout exactly BASE plus this snapshot, also on a fresh disk. A bad patch changes nothing."""
+        with self._lock:
+            self._checkout(patch)
+
+    def _checkout(self, patch: bytes):
+        # The checkout gets its name only once it is complete, so one that died is done again.
+        partial = self.repo.with_name("repo.partial")
+        _remove(partial)
+        self.repo.parent.mkdir(parents=True, exist_ok=True)
+        if not self.repo.is_dir():
+            shutil.rmtree(self.git_dir, ignore_errors=True)
             done = verdict._git(["clone", "-q", "--bare", str(self.brief / "repo.bundle"), str(self.git_dir)])
             if done.returncode:
                 raise WorkspaceError(f"clone failed: {done.stderr.decode(errors='replace').strip()}")
-            partial.mkdir()
-            self._git("checkout", "-q", "--detach", self.base, tree=partial)
-            partial.rename(self.repo)
-            return f"cloned at {self.base[:12]}"
+        for stale in ("index", "index.lock"):
+            (self.git_dir / stale).unlink(missing_ok=True)
+        partial.mkdir()
+        self._git("checkout", "-q", "-f", "--detach", self.base, tree=partial)
+        if patch:  # untrusted; git apply itself refuses paths inside .git and beyond symlinks
+            saved = self.git_dir / "restore.patch"
+            saved.write_bytes(patch)
+            self._git("apply", "--binary", str(saved), tree=partial)
+        _remove(self.repo)
+        partial.rename(self.repo)
 
     def _need_clone(self):
         if not self.repo.is_dir():
@@ -124,38 +142,63 @@ class Workspace:
                 raise WorkspaceError(f"command must be at most {COMMAND_LIMIT} bytes, without NUL")
             self._own_checkout()
             runner = self._runner or (lambda c, d, t: verdict._run_sandboxed(c, d, timeout=t))
-            code, out, err, timed_out = runner(command, self.repo, RUN_TIMEOUT)
+            try:
+                code, out, err, timed_out = runner(command, self.repo, RUN_TIMEOUT)
+            except verdict.SandboxUnavailableError as failure:
+                self.sandbox_error = failure
+                raise
             return {"exit_code": code, "stdout": out[-OUTPUT_LIMIT:], "stderr": err[-OUTPUT_LIMIT:],
                     "timed_out": timed_out}
 
     def submit(self) -> dict:
         with self._lock:
-            self._need_clone()
-            self._own_checkout()
-            # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
-            # A folder that cannot be listed could hide one, so it is refused too.
-            for folder, dirs, files in os.walk(self.repo, onerror=self._unlistable):
-                if ".git" in (dirs + files) and Path(folder) != self.repo:
-                    raise WorkspaceError(f"remove the nested repository in {self._shown(folder)}")
-            # A fresh index each time: nothing from a refused or interrupted submit stays behind.
-            for stale in ("index", "index.lock"):
-                (self.git_dir / stale).unlink(missing_ok=True)
-            self._git("read-tree", self.base)
-            self._git("add", "-A")
-            diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames")
-            patch = self._git(*diff, "--binary", self.base, "--")
-            names = self._git(*diff, "--name-only", "-z", self.base, "--")
+            patch, names = self._diff()
             ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
             partial = self.patch.with_suffix(".partial")
             partial.write_bytes(patch)
             partial.replace(self.patch)  # an earlier patch is never left half overwritten
             return {"patch_bytes": len(patch), "files": _names(names), "ignored": _names(ignored)}
 
+    def snapshot(self) -> bytes:
+        """Every change since BASE, for a checkpoint; `restore` takes it back."""
+        with self._lock:
+            return self._diff()[0]
+
+    def _diff(self) -> tuple[bytes, bytes]:
+        self._need_clone()
+        self._own_checkout()
+        # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
+        # A folder that cannot be listed could hide one, so it is refused too.
+        for folder, dirs, files in os.walk(self.repo, onerror=self._unlistable):
+            if ".git" in (dirs + files) and Path(folder) != self.repo:
+                raise WorkspaceError(f"remove the nested repository in {self._shown(folder)}")
+        # A fresh index each time: nothing from a refused or interrupted submit stays behind.
+        for stale in ("index", "index.lock"):
+            (self.git_dir / stale).unlink(missing_ok=True)
+        self._git("read-tree", self.base)
+        self._git("add", "-A")
+        diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames")
+        return (self._git(*diff, "--binary", self.base, "--"),
+                self._git(*diff, "--name-only", "-z", self.base, "--"))
+
     def _unlistable(self, err):
         raise WorkspaceError(f"cannot list {self._shown(err.filename)}; fix its permissions")
 
     def _shown(self, path) -> str:
         return os.fsencode(Path(path).relative_to(self.repo)).decode(errors="replace")
+
+
+def _remove(tree: Path):
+    """rmtree, also for folders a command locked."""
+    if not tree.is_dir() or tree.is_symlink():
+        tree.unlink(missing_ok=True)
+        return
+    os.chmod(tree, 0o700)
+    for folder, dirs, _ in os.walk(tree):
+        for name in dirs:  # before walk goes into it
+            if not os.path.islink(os.path.join(folder, name)):
+                os.chmod(os.path.join(folder, name), 0o700)
+    shutil.rmtree(tree)
 
 
 def _names(raw: bytes) -> list[str]:
