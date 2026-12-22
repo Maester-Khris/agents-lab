@@ -201,3 +201,12 @@ def test_a_bad_bar_is_refused(tmp_path, bad):
 def test_the_example_pack_asks_for_ten_percent():
     spec = json.loads((LAB.parent / "examples/llm-chat-blocking/task.json").read_text())
     assert spec["check"]["final"]["min_gain"] == 0.10
+
+
+def test_the_researchers_copy_of_a_pack_cannot_grade(tmp_path):
+    world = World(tmp_path, command=taskpack.WITHHELD)
+    done = subprocess.run([sys.executable, str(LAB / "host/verdict.py"), str(world.pack),
+                           "--results-root", str(world.results), "--ref", str(world.ref)],
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 2 and "withheld" in done.stderr
+    assert not list(world.results.glob("*/verdict.json"))
