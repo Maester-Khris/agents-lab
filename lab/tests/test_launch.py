@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
+import pytest
 import yaml
 
 from conftest import LAB, make_pack
@@ -119,7 +120,7 @@ def stub(path, body):
     path.chmod(0o755)
 
 
-def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=None):
+def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=None, verdict_rc=0, leftover=None):
     """Run a copy of the launcher against stubbed kubectl and director, so nothing real is touched."""
     lab = tmp_path / "lab"
     shutil.copytree(LAB / "job/k8s", lab / "job/k8s")
@@ -135,6 +136,11 @@ def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=No
     (lab / "job/run.json").write_text(json.dumps({
         "agent_model": model, "agent_models": models or {}, "segment_min": 20, "max_calls": 400,
         "max_rows_per_hour": 120}))
+    (lab / "host/verdict.py").write_text(
+        "#!/usr/bin/env python3\nimport os, sys\n"
+        "open(os.environ['LOG'], 'a').write('verdict ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        f"sys.exit({verdict_rc})\n")
+    (lab / "host/verdict.py").chmod(0o755)
     pack = make_pack(tmp_path / "pack")
     make_repo(pack / "repo")  # staging delivers the target repo as a bundle, so it must be a git checkout
     stub(lab / "host/director.py", 'echo "director $*" >> "$LOG"\n')
@@ -148,6 +154,10 @@ def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=No
     old = lab / "job/results-alpha"
     old.mkdir()
     (old / "ledger.jsonl").write_text('{"id": "OLD"}\n')
+    if leftover:
+        stale = lab / "job/results-beta" / leftover
+        stale.parent.mkdir(parents=True)
+        stale.write_text("stale")
     env = {**os.environ, "HOME": str(tmp_path / "home"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
            "LOG": str(tmp_path / "log"), "APPLIED": str(tmp_path / "applied.yaml")}
     env.pop("DRY", None)
@@ -222,3 +232,18 @@ def test_the_cluster_files_name_no_application():
 def test_the_cluster_files_hold_no_banned_words():
     for path in (LAB / "job/k8s").glob("*.yaml"):
         assert not any(word in path.read_text().lower() for word in banned("cluster")), path.name
+
+
+@pytest.mark.parametrize("rc", [0, 1, 2])
+def test_the_verdict_runs_last_and_decides_the_exit_code(tmp_path, rc):
+    proc, _, log = run_copy(tmp_path, "30", verdict_rc=rc)
+    assert proc.returncode == rc, proc.stderr
+    assert log.splitlines()[-1] == f"verdict {tmp_path / 'pack'}"
+
+
+@pytest.mark.parametrize("leftover", ["final.patch", "verdict.json", ".agent-state/run.json"])
+def test_leftovers_of_a_run_without_a_ledger_cannot_reach_the_next_verdict(tmp_path, leftover):
+    proc, lab, _ = run_copy(tmp_path, "30", leftover=leftover)
+    assert proc.returncode == 0, proc.stderr
+    assert not (lab / "job/results-beta" / leftover).exists()
+    assert list((lab / "host/runs").glob(f"*/results-beta/{leftover}"))
