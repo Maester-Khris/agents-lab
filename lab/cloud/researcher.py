@@ -119,8 +119,9 @@ async def _model_step(
     reply = await logged_model_call(spec, step, phase, messages, schemas)
     tokens = _token_count(reply, messages, schemas, spec.model.max_output_tokens)
     calls = [] if ignore_tools else (reply.get("tool_calls") or [])
-    pending = [
-        {"id": f"call_{step}_{idx}", "name": call["name"], "args": call.get("args")}
+    pending = [  # a call without a usable name still gets its logged refusal, not a crash
+        {"id": f"call_{step}_{idx}", "name": name if isinstance(name := call.get("name"), str) and name else "unknown",
+         "args": call.get("args")}
         for idx, call in enumerate(calls)
     ]
     messages.append(_assistant_message(reply.get("content") or "", pending))
@@ -141,7 +142,7 @@ def _record_dev_check(dev_checks: dict[str, str], sha256: str, result_text: str 
     except ValueError:
         return
     if isinstance(data, dict) and "passed" in data:
-        dev_checks[sha256] = "passed" if data["passed"] else "failed"
+        dev_checks[sha256] = "passed" if data["passed"] is True else "failed"
 
 
 def _dev_check_line(last_submit: SubmitInfo | None, dev_checks: dict[str, str]) -> str:
