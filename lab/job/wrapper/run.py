@@ -241,7 +241,7 @@ def write_final_patch():
                     print(f"warning: skipping final.patch (git {args[0]} failed: {msg})", flush=True)
                     return False
             diff = subprocess.run(
-                ["git", "-C", str(repo), "diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
+                ["git", "-C", str(repo), "diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
                  base, "--", ".", *PATCH_EXCLUDES],
                 env=env, capture_output=True, stdin=subprocess.DEVNULL,
             )
