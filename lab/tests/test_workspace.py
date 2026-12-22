@@ -1,6 +1,7 @@
 """The researcher's tools: clone, read, write, run, submit, held inside one checkout."""
 import os
 import subprocess
+import time
 
 import pytest
 
@@ -212,3 +213,45 @@ def test_odd_paths_and_names_are_refused_or_handled(ws):
         with pytest.raises(WorkspaceError):
             ws.write(path, "x")
     assert ws.base in ws.submit()["files"]  # a file named like the base commit is still just a file
+
+
+def test_a_command_cannot_rewrite_output_already_printed(brief_dir, tmp_path):
+    w = Workspace(brief_dir, tmp_path / "ws")
+    w.clone()
+    out = w.run("echo a >&2; echo b > /dev/stderr; echo c >&2; echo metric; echo d | tee /dev/stdout >/dev/null")
+    assert out["stderr"] == "a\nb\nc\n" and out["stdout"] == "metric\nd\n"
+
+
+def test_background_writers_die_with_the_command(brief_dir, tmp_path):
+    w = Workspace(brief_dir, tmp_path / "ws")
+    w.clone()
+    w.run("(while :; do date +%N > beat; sleep 0.05; done) >/dev/null 2>&1 &  sleep 0.3")
+    first = w.read("beat")
+    time.sleep(0.5)
+    assert w.read("beat") == first
+
+
+def test_submit_bounds_the_names_it_returns(ws):
+    ws.write(".gitignore", "venv/\n*.log\n")
+    ws.run("mkdir venv && for i in $(seq 300); do : > venv/$i; : > $i.log; : > $i.txt; done")
+    out = ws.submit()
+    assert len(out["files"]) == 101 and out["files"][-1] == "... and 201 more"
+    assert len(out["ignored"]) == 101 and out["ignored"][-1] == "... and 201 more"
+
+
+def test_bad_text_and_permissions_are_refusals_that_lose_nothing(ws):
+    with pytest.raises(WorkspaceError):
+        ws.write("src/app.py", "\ud800")
+    assert ws.read("src/app.py") == "print('v1')\n"
+    ws.run("chmod 000 src/app.py; mkdir ro; chmod 555 ro")
+    try:
+        with pytest.raises(WorkspaceError):
+            ws.read("src/app.py")
+        with pytest.raises(WorkspaceError):
+            ws.write("ro/new", "x")
+    finally:
+        ws.run("chmod 644 src/app.py; chmod 755 ro")
+    ws.run("d=$(printf '\\377'); mkdir $d; git init -q $d")
+    with pytest.raises(WorkspaceError) as refused:
+        ws.submit()
+    str(refused.value).encode("utf-8")
