@@ -4,7 +4,7 @@
 Usage:
   run_config.py render            # write job/pod/RUN.md from job/run.json
   run_config.py check [--pack DIR] # exit 1 and print every problem if files disagree
-  run_config.py stage PACK_DIR    # copy mountable pack files and repo bundle into job/ref
+  run_config.py stage PACK_DIR    # stage public pack files and repo bundle into job/ref
 """
 import json
 import shutil
@@ -20,6 +20,7 @@ STAGED_PACK = ROOT / "job" / "ref" / "pack"
 REPO_BUNDLE = ROOT / "job" / "ref" / "repo.bundle"
 JOB_DIR = ROOT / "job"
 TEMPLATES_DIR = JOB_DIR / "templates"
+HOST_DIR = Path(__file__).resolve().parent
 WRAPPER_DIR = Path(__file__).resolve().parent.parent / "job" / "wrapper"
 
 REQUIRED_STRINGS = ("agent_model",)
@@ -223,6 +224,13 @@ def _prepare_repo_bundle(pack, tmpdir):
     return base_sha, tmp_bundle
 
 
+def _load_brief():
+    if str(HOST_DIR) not in sys.path:
+        sys.path.insert(0, str(HOST_DIR))
+    import brief
+    return brief
+
+
 def _load_specgen():
     if str(WRAPPER_DIR) not in sys.path:
         sys.path.insert(0, str(WRAPPER_DIR))
@@ -255,12 +263,12 @@ def do_stage(pack_dir):
             shutil.rmtree(STAGED_PACK)
         STAGED_PACK.mkdir(parents=True, exist_ok=True)
 
-        # pack.mountable_files() excludes hidden/ (final host-only checks), the repo dir, .git/, and symlinks.
-        for src in pack.mountable_files():
-            rel = src.relative_to(pack.root)
-            dst = STAGED_PACK / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+        # Stage only the researchers' allowlist (sanitized task.json and goal_file) plus BASE.
+        try:
+            _load_brief().public_files(pack, STAGED_PACK)
+        except Exception as exc:
+            print(f"stage: cannot stage public pack files: {exc}", file=sys.stderr)
+            return 1
         (STAGED_PACK / "BASE").write_text(f"{base_sha}\n")
 
         REPO_BUNDLE.parent.mkdir(parents=True, exist_ok=True)

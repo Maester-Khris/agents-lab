@@ -151,3 +151,28 @@ def test_the_repo_folder_and_git_data_are_not_mountable_files(tmp_path):
     names = {p.relative_to(root).as_posix() for p in load(root).mountable_files()}
     assert "notes/keep.md" in names
     assert not any(n.startswith("repo/") or "/.git/" in n or n.startswith(".git/") for n in names)
+
+
+@pytest.mark.parametrize("path", [".", "..", "../outside", "repo/../..", "hidden", "hidden/repo"])
+def test_the_repo_stays_inside_the_pack_and_apart_from_the_hidden_folder(tmp_path, path):
+    with pytest.raises(TaskPackError, match="repo.path"):
+        load(make(tmp_path, repo={"path": path}))
+
+
+def test_a_repo_folder_need_not_exist_to_load(tmp_path):
+    assert load(make(tmp_path, repo={"path": "nowhere/repo"})).repo_path.name == "repo"
+
+
+@pytest.mark.parametrize("goal_file", ["hidden/goal.md", "task.json", "BASE", "./task.json", "linked.md", "linked/goal.md"])
+def test_the_goal_file_cannot_point_at_the_grading_side(tmp_path, goal_file):
+    root = make(tmp_path, goal_file=goal_file)
+    spec = json.loads((root / "task.json").read_text())
+    spec.pop("goal", None)
+    (root / "task.json").write_text(json.dumps(spec))
+    (root / "hidden").mkdir()
+    (root / "hidden/goal.md").write_text("secret")
+    (root / "BASE").write_text("x")
+    (root / "linked.md").symlink_to(root / "hidden/goal.md")
+    (root / "linked").symlink_to(root / "hidden")
+    with pytest.raises(TaskPackError, match="goal_file"):
+        load(root)
