@@ -47,7 +47,7 @@ def check_root(tmp_path, ledger_entries, report=True):
     shutil.copy(JOB / "wrapper" / "taskpack.py", wrapper)
     if report:
         (tmp_path / "REPORT.md").write_text("\n".join(f"## {n}. x" for n in range(1, 8)))
-    (tmp_path / "results.jsonl").write_text('{"p95_ms": 12}\n')
+    (tmp_path / "results.jsonl").write_text('{"p95_ms": 12, "idea": "D1-1"}\n')
     (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ledger_entries))
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_report as c; from pathlib import Path; "
             "print(c.check(Path(sys.argv[2]), lambda: []))")
