@@ -55,6 +55,19 @@ def test_minutes_reach_every_lane_job(tmp_path):
     assert "__" not in out
 
 
+def test_each_launch_has_its_own_run_id(tmp_path):
+    pack = make_pack(tmp_path / "pack")
+
+    def run_ids():
+        jobs = [d for d in yaml.safe_load_all(render(pack).stdout) if d and d["kind"] == "Job"]
+        ids = [{e["name"]: e["value"] for e in j["spec"]["template"]["spec"]["initContainers"][0]["env"]}["RUN_ID"]
+               for j in jobs]
+        assert len(set(ids)) == 1 and ids[0]  # all lanes of one launch share it
+        return ids[0]
+
+    assert run_ids() != run_ids()
+
+
 def test_rendered_jobs_name_no_application(tmp_path):
     out = render(make_pack(tmp_path / "pack")).stdout.lower()
     assert out and not any(word in out for word in banned("cluster"))
