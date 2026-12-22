@@ -1,0 +1,142 @@
+"""The researcher's model calls: logged before and after so replay never pays twice and lost attempts are counted."""
+from __future__ import annotations
+
+import json
+
+from contract import Complete, LaneSpec, Model, lane_node, micro_usd, reserve_micro_usd
+from researcher_common import spill_response, unspill_response
+
+TIMEOUT_SECONDS = 120
+
+
+class ModelCallError(Exception):
+    """A model call failed without leaking provider text."""
+
+
+def _status_code(err: Exception) -> int | None:
+    status = getattr(err, "status_code", None)
+    return status if type(status) is int else None
+
+
+def _retryable(err: Exception) -> bool:
+    if isinstance(err, TimeoutError):
+        return True
+    status = _status_code(err)
+    return status is not None and (status == 408 or 500 <= status <= 599)
+
+
+def _error_label(err: Exception) -> str:
+    status = _status_code(err)
+    name = type(err).__name__
+    return f"{name}:{status}" if status is not None else name
+
+
+def _parse_args(raw):
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError, RecursionError):  # the model writes this; deep nesting is its mistake, not ours
+        return raw
+
+
+def _usable_usage(usage) -> bool:
+    return (
+        isinstance(usage, dict)
+        and type(usage.get("prompt_tokens")) is int
+        and type(usage.get("completion_tokens")) is int
+        and usage["prompt_tokens"] > 0
+        and usage["completion_tokens"] >= 0
+    )
+
+
+def litellm_complete(model: Model) -> Complete:
+    async def complete(messages: list, tools: list, max_output_tokens: int) -> dict:
+        import litellm
+
+        litellm.suppress_debug_info = True  # it prints a banner around every provider error
+        kwargs = {
+            "model": model.model,
+            "api_base": model.base_url,
+            "messages": messages,
+            "max_tokens": max_output_tokens,
+            "num_retries": 0,
+            "max_retries": 0,
+            "timeout": TIMEOUT_SECONDS,
+        }
+        if tools:
+            kwargs["tools"] = tools
+        response = await litellm.acompletion(**kwargs)
+        choice = response.choices[0]
+        message = choice.message
+        tool_calls = [
+            {"name": call.function.name, "args": _parse_args(call.function.arguments)}
+            for call in (getattr(message, "tool_calls", None) or ())
+        ]
+        raw_usage = getattr(response, "usage", None)
+        if raw_usage is None:
+            usage = None
+        elif isinstance(raw_usage, dict):
+            usage = {
+                "prompt_tokens": raw_usage.get("prompt_tokens"),
+                "completion_tokens": raw_usage.get("completion_tokens"),
+            }
+        else:
+            usage = {
+                "prompt_tokens": getattr(raw_usage, "prompt_tokens", None),
+                "completion_tokens": getattr(raw_usage, "completion_tokens", None),
+            }
+        return {
+            "content": message.content or "",
+            "tool_calls": tool_calls,
+            "usage": usage,
+            "finish_reason": choice.finish_reason,
+        }
+
+    return complete
+
+
+async def logged_model_call(spec: LaneSpec, step: int, phase: str, messages: list, tools: list) -> dict:
+    node = lane_node(spec.lane_id)
+    max_output_tokens = spec.model.max_output_tokens
+    rates = {
+        "in_micro_usd_per_1m": spec.model.in_micro_usd_per_1m,
+        "out_micro_usd_per_1m": spec.model.out_micro_usd_per_1m,
+    }
+    request = {
+        "phase": phase,
+        "model": spec.model.model,
+        "messages": messages,
+        "tools": tools,
+        "max_output_tokens": max_output_tokens,
+    }
+    reserve = reserve_micro_usd(messages, tools, max_output_tokens, **rates)
+
+    complete = None
+    for attempt in range(2):
+        event = spec.store.begin(
+            spec.run_id, node, step, "model", request,
+            fence=spec.fence, reserve_micro_usd=reserve, admit=spec.admit,
+        )
+        if event["state"] == "done":
+            return unspill_response(spec.lane_root, node, step, event["response"])
+        if complete is None:
+            complete = spec.complete or litellm_complete(spec.model)
+        try:
+            response = await complete(messages, tools, max_output_tokens)
+            break
+        except Exception as err:
+            if attempt == 0 and _retryable(err):
+                continue
+            label = _error_label(err)
+        # Raised outside the except block, so the provider's text is not even reachable as __context__.
+        raise ModelCallError(label)
+
+    usage = response.get("usage")
+    if _usable_usage(usage):
+        cost = micro_usd(usage["prompt_tokens"], usage["completion_tokens"], **rates)
+    else:
+        response = {**response, "usage": None}
+        cost = reserve
+
+    spilled = spill_response(spec.lane_root, node, step, response)
+    spec.store.finish(spec.run_id, node, step, spilled, cost_micro_usd=cost, fence=spec.fence)
+    return response
