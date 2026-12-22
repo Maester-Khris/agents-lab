@@ -1,5 +1,5 @@
 {
-  "agent_model": "openrouter/meta/muse-ember-1.1:free",
+  "agent_model": "openrouter/nvidia/nemotron-3.5-super-vl:free",
   "agent_models": {},
   "segment_min": 20,
   "max_calls": 400,

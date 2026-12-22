@@ -7,11 +7,11 @@ __pycache__/
 .secrets/
 *.jsonl
 results*/
-host/runs/
-host/lab-state/
+lab/host/runs/
+lab/host/lab-state/
 .venv/
 lab/job/pod/RUN.md
-lab/job/ref/pack/
+lab/job/ref/
 lab/job/results-*/
 lab/job/SPEC.md
 lab/job/START.md

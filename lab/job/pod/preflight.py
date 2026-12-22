@@ -4,6 +4,7 @@
 Prints a markdown report and exits 1 on any FAIL. Every check runs even if an earlier one fails.
 `--offline` skips the Redis and gate reachability checks.
 """
+import json
 import os
 import subprocess
 import sys
@@ -51,6 +52,21 @@ def gate_reachable():
     except urllib.error.HTTPError as err:
         # Any HTTP response (even 401/404) confirms the gate endpoint is reachable.
         return f"HTTP {err.code}"
+
+
+def model_ping():
+    """One tiny request through the gate: a model that cannot answer stops the run before any agent starts."""
+    url, model = os.environ.get("OMNIROUTE_URL"), os.environ.get("AGENT_MODEL")
+    if not url or not model:
+        raise RuntimeError("OMNIROUTE_URL or AGENT_MODEL is not set")
+    body = {"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": "ping"}]}
+    request = urllib.request.Request(f"{url}/v1/messages", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "anthropic-version": "2023-06-01"})
+    try:
+        with urllib.request.urlopen(request, timeout=90):
+            return f"{model} answered"
+    except urllib.error.HTTPError as err:
+        raise RuntimeError(f"{model}: HTTP {err.code} {err.read()[:200].decode(errors='replace')}") from None
 
 
 def load_base(pack_dir):
@@ -112,6 +128,7 @@ if __name__ == "__main__":
     if "--offline" not in sys.argv:
         check("Redis", redis_ping)
         check("gate", gate_reachable)
+        check("model", model_ping)
 
     repo = Path(os.environ.get("AGENT_REPO", "/work/repo"))
     pack_dir = os.environ.get("AGENT_TASK_PACK", "").strip()
