@@ -185,7 +185,7 @@ def test_submit_names_the_new_files_git_ignores(ws):
     ws.write(".gitignore", "build/\n")
     ws.write("build/x.py", "x\n")
     out = ws.submit()
-    assert out["files"] == [".gitignore"] and out["ignored"] == ["build/x.py"]
+    assert out["files"] == [".gitignore"] and out["ignored"] == ["build/"]
 
 
 def test_sandboxed_commands_get_no_input_and_bounded_output(brief_dir, tmp_path):
@@ -218,7 +218,7 @@ def test_odd_paths_and_names_are_refused_or_handled(ws):
 def test_a_command_cannot_rewrite_output_already_printed(brief_dir, tmp_path):
     w = Workspace(brief_dir, tmp_path / "ws")
     w.clone()
-    out = w.run("echo a >&2; echo b > /dev/stderr; echo c >&2; echo metric; echo d | tee /dev/stdout >/dev/null")
+    out = w.run("echo a >&2; echo b > /dev/stderr; echo c >&2; echo metric; echo d > /dev/stdout")
     assert out["stderr"] == "a\nb\nc\n" and out["stdout"] == "metric\nd\n"
 
 

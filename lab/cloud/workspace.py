@@ -14,6 +14,7 @@ import verdict  # noqa: E402
 RUN_TIMEOUT = 300
 READ_LIMIT = 100_000
 OUTPUT_LIMIT = 20_000
+NAME_LIMIT = 100
 
 
 class WorkspaceError(Exception):
@@ -84,8 +85,11 @@ class Workspace:
             target = self._resolve(path)
             if not target.is_file():  # also keeps a pipe from blocking the server
                 raise WorkspaceError(f"not a file: {path!r}")
-            with target.open(encoding="utf-8", errors="replace") as f:
-                return f.read(READ_LIMIT)
+            try:
+                with target.open(encoding="utf-8", errors="replace") as f:
+                    return f.read(READ_LIMIT)
+            except OSError as err:
+                raise WorkspaceError(f"cannot read {path!r}: {err.strerror}") from err
 
     def write(self, path: str, text: str) -> str:
         with self._lock:
@@ -94,8 +98,14 @@ class Workspace:
                 raise WorkspaceError(f"protected path: {path!r}")
             if target.exists() and not target.is_file():
                 raise WorkspaceError(f"not a file: {path!r}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
+            try:
+                data = text.encode("utf-8")  # before the file is opened, so bad text loses nothing
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            except UnicodeEncodeError as err:
+                raise WorkspaceError("text is not valid Unicode") from err
+            except OSError as err:
+                raise WorkspaceError(f"cannot write {path!r}: {err.strerror}") from err
             return f"wrote {path}"
 
     def run(self, command: str) -> dict:
@@ -113,7 +123,7 @@ class Workspace:
             # A folder that cannot be listed could hide one, so it is refused too.
             for folder, dirs, files in os.walk(self.repo, onerror=self._unlistable):
                 if ".git" in (dirs + files) and Path(folder) != self.repo:
-                    raise WorkspaceError(f"remove the nested repository in {Path(folder).relative_to(self.repo)}")
+                    raise WorkspaceError(f"remove the nested repository in {self._shown(folder)}")
             # A fresh index each time: nothing from a refused or interrupted submit stays behind.
             for stale in ("index", "index.lock"):
                 (self.git_dir / stale).unlink(missing_ok=True)
@@ -122,13 +132,20 @@ class Workspace:
             diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames")
             patch = self._git(*diff, "--binary", self.base, "--")
             names = self._git(*diff, "--name-only", "-z", self.base, "--")
-            ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "-z")
-            self.patch.write_bytes(patch)
+            ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
+            partial = self.patch.with_suffix(".partial")
+            partial.write_bytes(patch)
+            partial.replace(self.patch)  # an earlier patch is never left half overwritten
             return {"patch_bytes": len(patch), "files": _names(names), "ignored": _names(ignored)}
 
     def _unlistable(self, err):
-        raise WorkspaceError(f"cannot list {Path(err.filename).relative_to(self.repo)}; fix its permissions")
+        raise WorkspaceError(f"cannot list {self._shown(err.filename)}; fix its permissions")
+
+    def _shown(self, path) -> str:
+        return os.fsencode(Path(path).relative_to(self.repo)).decode(errors="replace")
 
 
 def _names(raw: bytes) -> list[str]:
-    return sorted(n.decode(errors="replace") for n in raw.split(b"\0") if n)
+    names = sorted(n.decode(errors="replace") for n in raw.split(b"\0") if n)
+    more = len(names) - NAME_LIMIT
+    return names[:NAME_LIMIT] + ([f"... and {more} more"] if more > 0 else [])

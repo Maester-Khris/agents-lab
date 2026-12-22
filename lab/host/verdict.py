@@ -19,6 +19,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 
 LAB = Path(__file__).resolve().parent.parent
 JOB = LAB / "job"
@@ -184,26 +185,32 @@ def _run_sandboxed(
         "/bin/sh", "-c", command,
     ])
 
-    # Output goes to files, not pipes held in memory, and only the end is read. No input: the caller's stdin may be
-    # a protocol channel.
-    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
-        try:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file,
-                                    start_new_session=True)
-        except OSError as err:
-            raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
+    # No input: the caller's stdin may be a protocol channel. Output goes through pipes, so the run cannot go back and
+    # change what was already printed, and only the end of each stream is kept in memory.
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=True)
+    except OSError as err:
+        raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
 
-        timed_out = False
+    tails = [bytearray(), bytearray()]
+    readers = [threading.Thread(target=_drain, args=pair, daemon=True)
+               for pair in zip((proc.stdout, proc.stderr), tails)]
+    for reader in readers:
+        reader.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
         try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-        stdout, stderr = _tail(out_file), _tail(err_file)
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+    for reader in readers:
+        reader.join(timeout=10)
+    stdout, stderr = (bytes(tail).decode("utf-8", errors="replace") for tail in tails)
 
     if timed_out:
         return -1, stdout, stderr, True
@@ -212,10 +219,12 @@ def _run_sandboxed(
     return proc.returncode, stdout, stderr, False
 
 
-def _tail(stream) -> str:
-    """The last OUTPUT_TAIL bytes written to a file, as text even when they are not UTF-8."""
-    stream.seek(max(0, stream.seek(0, os.SEEK_END) - OUTPUT_TAIL))
-    return stream.read().decode("utf-8", errors="replace")
+def _drain(stream, tail: bytearray) -> None:
+    """Read a pipe to its end, keeping only the last OUTPUT_TAIL bytes."""
+    with stream:
+        while chunk := stream.read1(65536):
+            tail += chunk
+            del tail[:-OUTPUT_TAIL]
 
 
 def _parse_metric_output(stdout: str, metric: str) -> float | None:
