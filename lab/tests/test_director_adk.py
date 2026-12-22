@@ -43,7 +43,7 @@ def test_the_director_imports_neither_of_the_researchers_frameworks():
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names.add(node.module.split(".")[0])
-    assert not names & {"langgraph", "litellm", "mcp", "researcher", "researcher_calls", "researcher_tools"}
+    assert not names & {"langgraph", "litellm", "mcp"} and not [n for n in names if n.startswith(("researcher", "langchain"))]
 
 
 def test_start_and_ticks_finish_the_run(tmp_path):
