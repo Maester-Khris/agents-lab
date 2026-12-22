@@ -95,3 +95,19 @@ def test_parallel_callers_cannot_pass_the_cap_together():
 
     with ThreadPoolExecutor(16) as pool:
         assert sum(pool.map(one, range(64))) == 5
+
+
+def test_a_model_call_must_reserve_money():
+    store, admit, _ = setup()
+    with pytest.raises(ValueError):
+        spend(store, admit, 0, reserve=0)
+    assert store.events("r") == []
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "1000", None, True])
+def test_a_cap_that_is_not_a_number_refuses(bad):
+    for cap in ("max_micro_usd", "deadline"):
+        store, admit, _ = setup(**{cap: bad})
+        with pytest.raises(CapTripped) as trip:
+            spend(store, admit, 0)
+        assert trip.value.cap == cap

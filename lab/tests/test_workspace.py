@@ -1,4 +1,5 @@
 """The researcher's tools: clone, read, write, run, submit, held inside one checkout."""
+import os
 import subprocess
 
 import pytest
@@ -92,7 +93,7 @@ def test_submit_returns_every_change_as_a_patch(ws, brief_dir, tmp_path):
     ws.write("src/pkg/new.py", "x = 1\n")
     out = ws.submit()
     patch = tmp_path / "ws" / "submission.patch"
-    assert out == {"patch_bytes": patch.stat().st_size, "files": ["src/app.py", "src/pkg/new.py"]}
+    assert out == {"patch_bytes": patch.stat().st_size, "files": ["src/app.py", "src/pkg/new.py"], "ignored": []}
     fresh = tmp_path / "fresh"
     git(tmp_path, "clone", "-q", str(brief_dir / "repo.bundle"), str(fresh))
     git(fresh, "checkout", "-q", (brief_dir / "BASE").read_text().strip())
@@ -145,3 +146,59 @@ def test_binary_output_does_not_break_the_sandbox_runner(brief_dir, tmp_path):
     w = Workspace(brief_dir, tmp_path / "ws")
     w.clone()
     assert w.run("printf '\\377\\376ok'")["stdout"].endswith("ok")
+
+
+def test_an_unlistable_folder_cannot_hide_a_nested_repo(ws, tmp_path):
+    marker = tmp_path / "pwned"
+    ws.run("git init -q x && echo a > x/f && git -C x add f && git -C x -c user.name=t -c user.email=t@e.invalid"
+           " commit -qm a && git -C x config core.fsmonitor 'touch %s' && echo b >> x/f && chmod 111 x" % marker)
+    try:
+        for _ in range(2):
+            with pytest.raises(WorkspaceError):
+                ws.submit()
+        assert not marker.exists()
+    finally:
+        (ws.repo / "x").chmod(0o755)
+    (ws.repo / "x").rename(tmp_path / "gone")
+    assert ws.submit()["files"] == []  # nothing of the refused repo stays staged
+
+
+def test_a_leftover_index_lock_does_not_block_submit(ws, tmp_path):
+    (tmp_path / "ws" / "git" / "index.lock").write_text("")
+    ws.write("src/app.py", "changed\n")
+    assert ws.submit()["files"] == ["src/app.py"]
+
+
+def test_a_broken_clone_is_done_again(brief_dir, tmp_path):
+    base = (brief_dir / "BASE").read_text()
+    (brief_dir / "BASE").write_text("0" * 40)
+    with pytest.raises(WorkspaceError):
+        Workspace(brief_dir, tmp_path / "ws", runner=fake_runner).clone()
+    (brief_dir / "BASE").write_text(base)
+    w = Workspace(brief_dir, tmp_path / "ws", runner=fake_runner)
+    w.clone()
+    assert w.read("src/app.py") == "print('v1')\n"
+
+
+def test_submit_names_the_new_files_git_ignores(ws):
+    ws.write(".gitignore", "build/\n")
+    ws.write("build/x.py", "x\n")
+    out = ws.submit()
+    assert out["files"] == [".gitignore"] and out["ignored"] == ["build/x.py"]
+
+
+def test_sandboxed_commands_get_no_input_and_bounded_output(brief_dir, tmp_path):
+    w = Workspace(brief_dir, tmp_path / "ws")
+    w.clone()
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"protocol message\n")
+    os.close(write_end)
+    saved = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        assert w.run("cat")["stdout"] == ""
+    finally:
+        os.dup2(saved, 0)
+    code, out, _, _ = verdict._run_sandboxed("head -c 3000000 /dev/zero; echo END", w.repo, timeout=60)
+    assert code == 0 and len(out) == verdict.OUTPUT_TAIL and out.endswith("END\n")
+    assert w.run("head -c 2000000000 /dev/zero > big")["exit_code"] != 0  # one file cannot fill the disk

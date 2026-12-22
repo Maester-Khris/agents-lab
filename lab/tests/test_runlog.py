@@ -147,3 +147,18 @@ def test_money_is_a_whole_number_and_never_negative(store, amount):
     with pytest.raises(ValueError):
         store.finish("r1", "plan", 0, "x", cost_micro_usd=amount)
     assert store.events("r1")[0]["state"] == "started"
+
+
+def test_setting_the_same_final_status_again_is_accepted(store):
+    store.set_status("r1", "out_of_budget")
+    store.set_status("r1", "out_of_budget")
+    with pytest.raises(Conflict):
+        store.set_status("r1", "failed")
+
+
+def test_an_event_carries_everything_the_accounting_needs(store):
+    for reserve in (300, 100, 50):
+        event = store.begin("r1", "plan", 0, "model", {}, reserve_micro_usd=reserve)
+    assert (event["reserved_micro_usd"], event["lost_micro_usd"]) == (450, 400)
+    done = store.finish("r1", "plan", 0, "x", cost_micro_usd=7)
+    assert done["lost_micro_usd"] == 400 and store.totals("r1")["spent_micro_usd"] == 407
