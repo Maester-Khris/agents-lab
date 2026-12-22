@@ -183,7 +183,12 @@ def test_resume_from_every_step(tmp_path):
             result = go(spec, SCRIPT[replies:], fence=fence)  # every script entry is one model reply
             where = (step, point)
             assert result.outcome == "completed", (where, result.error)
-            assert [e["request_hash"] for e in events(spec)] == hashes, where
+            # A clone that ran but was never recorded answers "already cloned" on the rerun. No logged step
+            # depends on that reply, so only the requests after it may differ from the control run.
+            clone_rerun = point == "unrecorded" and step == 2
+            same = step + 1 if clone_rerun else len(hashes)
+            assert [e["request_hash"] for e in events(spec)][:same] == hashes[:same], where
+            assert len(events(spec)) == len(hashes), where
             assert (result.patch_sha256, result.summary, result.cap) == (want.patch_sha256, want.summary, want.cap), where
             assert [e["attempts"] for e in events(spec)] == [2 if i == step else 1 for i in range(len(hashes))], where
             if kinds[step] == "model":
