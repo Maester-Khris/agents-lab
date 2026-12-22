@@ -18,12 +18,9 @@ if [ ! -d "$PACK_DIR" ] || [ ! -f "$PACK_DIR/task.json" ]; then
 fi
 
 PROFILE="${PROFILE:-agent}"
-STORAGE_MANIFEST="$ROOT/job/k8s/10-storage.yaml"
 
-# The storage manifest lists lanes by name, so other packs need it extended before setup runs.
 pack_info="$(python3 -c '
-import re, sys
-from pathlib import Path
+import sys
 
 sys.path.insert(0, sys.argv[1])
 import taskpack
@@ -34,25 +31,9 @@ except Exception as exc:
     print(exc, file=sys.stderr)
     sys.exit(2)
 
-storage_path = Path(sys.argv[3])
-storage_text = storage_path.read_text(encoding="utf-8")
-missing = [
-    lane.name
-    for lane in p.lanes
-    if not re.search(rf"(?<![a-z0-9-])results-{re.escape(lane.name)}(?![a-z0-9-])", storage_text)
-]
-if missing:
-    joined = ", ".join(missing)
-    print(
-        f"missing results-<lane> volume in {storage_path} for lane(s): {joined} "
-        "(extend 10-storage.yaml for other packs)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
 print(p.namespace)
 print(" ".join(lane.name for lane in p.lanes))
-' "$ROOT/job/wrapper" "$PACK_DIR" "$STORAGE_MANIFEST")"
+' "$ROOT/job/wrapper" "$PACK_DIR")"
 
 {
   IFS= read -r namespace
@@ -76,6 +57,11 @@ if [ -n "${DRY:-}" ] && [ "${DRY:-}" != "0" ]; then
   echo "docker network inspect $PROFILE --format '{{(index .IPAM.Config 0).Gateway}}'"
   for manifest in "${manifests[@]}"; do
     echo "sed -e s|__NAMESPACE__|$namespace|g -e s|__HOST_IP__|<HOST_IP>|g $ROOT/job/k8s/$manifest.yaml | kubectl apply -f -"
+    if [ "$manifest" = "10-storage" ]; then
+      for lane in "${lanes[@]}"; do
+        echo "sed -e s|__NAMESPACE__|$namespace|g -e s|__LANE__|$lane|g $ROOT/job/k8s/11-lane-storage.yaml | kubectl apply -f -"
+      done
+    fi
   done
   echo "kubectl -n $namespace get secret omniroute-key"
   echo "$ROOT/host/launch.sh $PACK_DIR"
@@ -105,6 +91,13 @@ for manifest in "${manifests[@]}"; do
   sed -e "s|__NAMESPACE__|$namespace|g" \
       -e "s|__HOST_IP__|$host_ip|g" \
       "$ROOT/job/k8s/$manifest.yaml" | kubectl apply -f -
+  if [ "$manifest" = "10-storage" ]; then
+    for lane in "${lanes[@]}"; do
+      sed -e "s|__NAMESPACE__|$namespace|g" \
+          -e "s|__LANE__|$lane|g" \
+          "$ROOT/job/k8s/11-lane-storage.yaml" | kubectl apply -f -
+    done
+  fi
 done
 
 if ! kubectl -n "$namespace" get secret omniroute-key >/dev/null 2>&1; then
