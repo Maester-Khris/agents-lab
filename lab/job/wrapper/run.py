@@ -20,10 +20,12 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -190,6 +192,68 @@ def untraced_fractions(rows):
     known = _group_fractions(rows)
     found = {(int(a), int(b)) for a, b in re.findall(r"(?<![\d./])(\d+)/(\d+)(?![\d/])", report.read_text())}
     return sorted(f"{a}/{b}" for a, b in found if b > 0 and (a, b) not in known)
+
+
+PATCH_EXCLUDES = (":(exclude,glob)**/*.pyc", ":(exclude,glob)**/__pycache__/**")
+
+
+def _base_commit():
+    base = os.environ.get("AGENT_BASE", "").strip()
+    if base:
+        return base
+    pack = os.environ.get("AGENT_TASK_PACK", "").strip()
+    if not pack:
+        return ""
+    try:
+        lines = (Path(pack) / "BASE").read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    return lines[0].strip() if lines else ""
+
+
+def write_final_patch():
+    """Save the repo diff from the base commit to ROOT/final.patch.
+
+    The host's verdict is computed from this patch, not from what the agent reports.
+    """
+    out = ROOT / "final.patch"
+    try:
+        if out.is_dir() and not out.is_symlink():
+            shutil.rmtree(out)
+        else:
+            out.unlink(missing_ok=True)
+    except OSError as err:
+        print(f"warning: could not remove existing final.patch: {err}", flush=True)
+        return False
+    base = _base_commit()
+    if not base:
+        print("warning: skipping final.patch (base commit unknown)", flush=True)
+        return False
+    repo = Path(os.environ.get("AGENT_REPO") or "/work/repo")
+    try:
+        with tempfile.TemporaryDirectory(prefix="final-patch-") as tmp:
+            env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+            for args in (["read-tree", base], ["add", "-A"]):
+                done = subprocess.run(["git", "-C", str(repo), *args],
+                                      env=env, capture_output=True, stdin=subprocess.DEVNULL)
+                if done.returncode != 0:
+                    msg = " ".join(done.stderr.decode(errors="replace").split()) or f"exit {done.returncode}"
+                    print(f"warning: skipping final.patch (git {args[0]} failed: {msg})", flush=True)
+                    return False
+            diff = subprocess.run(
+                ["git", "-C", str(repo), "diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
+                 base, "--", ".", *PATCH_EXCLUDES],
+                env=env, capture_output=True, stdin=subprocess.DEVNULL,
+            )
+            if diff.returncode != 0:
+                msg = " ".join(diff.stderr.decode(errors="replace").split()) or f"exit {diff.returncode}"
+                print(f"warning: skipping final.patch (git diff failed: {msg})", flush=True)
+                return False
+            out.write_bytes(diff.stdout)
+    except OSError as err:
+        print(f"warning: skipping final.patch ({err})", flush=True)
+        return False
+    return True
 
 
 def final_check():
@@ -482,6 +546,7 @@ def cmd_run(args):
     stopped = job.stop_all(STATE)
     if any("stopped" in x for x in stopped):
         print("stopped background jobs:", *[x for x in stopped if "stopped" in x])
+    write_final_patch()
     problems, findings, untraced = final_check()
     print(f"run ended: {reason}. See final-check.md and wrapper-summary.md "
           f"({len(problems)} audit failures, {len(findings)} compliance flags, {len(untraced)} untraced fractions)")
