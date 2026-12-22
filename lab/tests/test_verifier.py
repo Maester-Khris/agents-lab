@@ -107,3 +107,48 @@ def test_a_huge_patch_fails_without_being_applied(tmp_path):
     w = World(tmp_path)
     assert w.verifier.final(b"x" * 2_000_001) == "fail"
     assert "large" in w.store.events("r")[0]["response"]["reason"]
+
+
+@pytest.mark.parametrize("files", [
+    {".gitignore": "conftest.py\n", "tests/conftest.py": "cheat\n"},
+    {"tests/.gitignore": "*\n", "tests/conftest.py": "cheat\n"},
+    {".gitattributes": "*.txt text eol=crlf\n", "tests/t.txt": "ok\r\n"},
+], ids=["ignored", "nested-ignore", "attributes"])
+def test_git_rules_in_the_patch_cannot_hide_a_protected_change(tmp_path, files):
+    w = World(tmp_path)
+    for path, text in files.items():
+        (w.repo / path).write_bytes(text.encode())
+    git(w.repo, "-c", "core.autocrlf=false", "add", "-A", "-f")
+    patch = subprocess.run(["git", "-C", str(w.repo), "diff", "--cached", "--binary", "--text", w.base],
+                           capture_output=True, check=True).stdout
+    if ".gitattributes" in files:  # write the CRLF line into the patch, as a hostile researcher would
+        patch += (b"diff --git a/tests/t.txt b/tests/t.txt\n--- a/tests/t.txt\n+++ b/tests/t.txt\n"
+                  b"@@ -1 +1 @@\n-ok\n+ok\r\n")
+    git(w.repo, "reset", "-q", "--hard", w.base)
+    git(w.repo, "clean", "-qfdx")
+    result = w.verifier.dev(patch)
+    assert result["passed"] is False and "protected" in result["reason"]
+
+
+def test_an_unusable_check_reveals_nothing(tmp_path):
+    w = World(tmp_path)
+    (w.holdout / "hidden" / "score.py").write_text("raise SystemExit('SECRET-DETAIL')\n")
+    with pytest.raises(VerifierError) as err:
+        w.verifier.final(w.patch({"value.txt": "80\n"}))
+    assert "SECRET" not in str(err.value) and "SECRET" in str(err.value.__cause__)
+
+
+def test_a_second_verifier_on_the_run_cannot_give_another_final(tmp_path):
+    w = World(tmp_path)
+    w.verifier.final(w.patch({"value.txt": "80\n"}))
+    with pytest.raises(Conflict):
+        w.store.begin("r", "verifier-final", "final", "tool", {"patch": "other"})
+
+
+def test_remaining_counts_a_check_that_could_not_run(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    monkeypatch.setattr(verdict, "BWRAP", "/nonexistent/bwrap")
+    with pytest.raises(VerifierError):
+        w.verifier.dev(w.patch({"value.txt": "1\n"}))
+    monkeypatch.undo()
+    assert w.verifier.dev(w.patch({"value.txt": "2\n"}))["remaining"] == 3
