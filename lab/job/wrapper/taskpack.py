@@ -15,6 +15,7 @@ from pathlib import Path
 
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,40}")
 DNS_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+WITHHELD = "withheld"
 ALLOWED_TOP_KEYS = frozenset({
     "name", "goal", "goal_file", "repo", "protected", "check", "lanes", "caps", "namespace",
 })
@@ -160,8 +161,29 @@ def _parse_goal(data: dict, root: Path) -> str:
     norm = rel.replace("\\", "/")
     if norm.startswith("/") or Path(rel).is_absolute() or ".." in norm.split("/"):
         raise TaskPackError("goal_file must stay inside the task pack directory")
+    parts = Path(rel).parts
+    if not parts:
+        raise TaskPackError("goal_file must stay inside the task pack directory")
+    cur = root
+    for part in parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise TaskPackError("goal_file must not be or traverse a symlink")
+    resolved_root = root.resolve(strict=False)
+    target = root / rel
+    resolved_target = target.resolve(strict=False)
     try:
-        text = (root / rel).read_text(encoding="utf-8").strip()
+        rel_resolved = resolved_target.relative_to(resolved_root)
+    except ValueError as err:
+        raise TaskPackError("goal_file must stay inside the task pack directory") from err
+    if not rel_resolved.parts:
+        raise TaskPackError("goal_file must stay inside the task pack directory")
+    if rel_resolved.parts[0] == "hidden":
+        raise TaskPackError("goal_file must not be inside hidden/")
+    if rel_resolved.as_posix() in {"task.json", "BASE"}:
+        raise TaskPackError("goal_file must not name task.json or BASE")
+    try:
+        text = target.read_text(encoding="utf-8").strip()
     except OSError as err:
         raise TaskPackError(f"cannot read goal_file {rel!r}: {err}") from err
     if not text:
@@ -175,8 +197,23 @@ def _parse_repo(raw: object, root: Path) -> tuple[Path | None, str | None, str |
     keys = set(raw)
     if keys == {"path"}:
         rel = raw["path"]
-        if not isinstance(rel, str) or not rel.strip() or Path(rel).is_absolute():
+        if (
+            not isinstance(rel, str)
+            or not rel.strip()
+            or Path(rel).is_absolute()
+            or rel.replace("\\", "/").startswith("/")
+        ):
             raise TaskPackError("repo.path must be a non-empty relative path")
+        resolved_root = root.resolve(strict=False)
+        resolved_repo = (root / rel).resolve(strict=False)
+        try:
+            rel_to_root = resolved_repo.relative_to(resolved_root)
+        except ValueError as err:
+            raise TaskPackError("repo.path must be strictly inside the task pack directory") from err
+        if not rel_to_root.parts:
+            raise TaskPackError("repo.path must be strictly inside the task pack directory")
+        if rel_to_root.parts[0] == "hidden":
+            raise TaskPackError("repo.path must not be hidden or inside hidden/")
         return root / rel, None, None
     if keys == {"url", "ref"}:
         url, ref = raw["url"], raw["ref"]

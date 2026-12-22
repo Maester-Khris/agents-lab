@@ -477,6 +477,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 2
 
+    if pack.check_final.command == taskpack.WITHHELD:
+        print(
+            "error: final check command is withheld in this copy; point at the original pack",
+            file=sys.stderr,
+        )
+        return 2
+
     outcomes: list[tuple[taskpack.Lane, Path, dict, bool]] = []
     for lane in pack.lanes:
         folder = args.results_root / f"results-{lane.name}"
