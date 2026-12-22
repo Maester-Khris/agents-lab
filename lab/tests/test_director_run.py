@@ -161,7 +161,7 @@ def test_resume_keeps_the_stored_model_and_limits(tmp_path):
     assert run.lanes.specs[1].model == MODEL and run.lanes.specs[1].token_ceiling == 999
 
 
-CRASH = {**OK, "raise": RuntimeError()}
+CRASH = {"patch": None, "raise": RuntimeError()}
 
 
 @pytest.mark.parametrize("crashes,resumed", [(2, True), (3, False)])
