@@ -1,0 +1,125 @@
+"""The researcher's graph: phases, lane limits and the messages a real provider would accept."""
+import dataclasses
+import json
+
+import pytest
+
+from contract import FakeModel, check_lane_log
+from researcher import run_lane
+from researcher_helpers import make_spec, run
+
+CLONE = {"name": "clone", "args": {}}
+DEV = {"name": "dev_check", "args": {}}
+
+
+def write(text="print('v2')\n"):
+    return {"name": "write", "args": {"path": "src/app.py", "text": text}}
+
+
+def lane(tmp_path, script, *, passed=True, **over):
+    model = FakeModel(script)
+    spec = make_spec(tmp_path, complete=model,
+                     dev_check=lambda patch: {"passed": passed, "reason": "", "remaining": 1})
+    spec = dataclasses.replace(spec, **over) if over else spec
+    result = run(run_lane(spec))
+    check_lane_log(spec.store.events("r1"), result)
+    return spec, model, result
+
+
+def tool_steps(spec):
+    """(step, tool) of every tool event."""
+    return [(e["step"], e["response"]["tool"]) for e in spec.store.events("r1") if e["kind"] == "tool"]
+
+
+HAPPY = ["the plan", CLONE, write(), "done", "looks good", "report text"]
+
+
+def test_the_happy_path(tmp_path):
+    spec, model, result = lane(tmp_path, HAPPY)
+    assert (result.outcome, result.cap, result.error) == ("completed", None, None)
+    assert (result.lane_id, result.lane_name) == ("alpha#1", "alpha")
+    assert tool_steps(spec) == [(2, "clone"), (4, "write"), (6, "submit")] and len(model.calls) == 6
+    assert result.patch_path == str(spec.lane_root.resolve() / "checkpoints" / "step-6.patch")
+    assert result.patch_bytes == (spec.lane_root / "checkpoints" / "step-6.patch").stat().st_size > 0
+    assert result.summary == "dev_check: not run on this patch\nreport text"
+
+
+@pytest.mark.parametrize("passed,word", [(True, "passed"), (False, "failed")])
+def test_self_check_can_grade_and_the_summary_says_what_happened(tmp_path, passed, word):
+    spec, _, result = lane(tmp_path, ["p", CLONE, write(), "done", DEV, "done", "ok", "all good"], passed=passed)
+    assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit", "dev_check", "submit"]
+    assert result.summary == f"dev_check: {word}\nall good" and result.outcome == "completed"
+
+
+def test_a_pass_on_an_earlier_patch_is_not_claimed_for_the_final_one(tmp_path):
+    _, _, result = lane(tmp_path, ["p", CLONE, write(), "done", DEV, write("print('v3')\n"), "done", "ok",
+                                   "all passed"])
+    assert result.summary.startswith("dev_check: not run on this patch\n")
+
+
+def test_the_messages_are_ones_a_provider_accepts(tmp_path):
+    script = [{"content": "", "tool_calls": [CLONE], "finish_reason": "tool_calls"},  # the plan may not call tools
+              [CLONE, {"name": "read", "args": {"path": "src/app.py"}}], {"name": "rm", "args": "junk"},
+              "done", "fine", "report"]
+    spec, model, _ = lane(tmp_path / "a", list(script))
+    assert [t for _, t in tool_steps(spec)] == ["clone", "read", "rm", "submit"]
+    first = json.dumps(model.calls[0]["messages"])
+    assert spec.goal in first and spec.lane_brief in first
+    last = model.calls[-1]["messages"]
+    calls = [c for m in last if m["role"] == "assistant" for c in m.get("tool_calls", [])]
+    assert [c["id"] for c in calls] == ["call_1_0", "call_1_1", "call_4_0"]
+    assert [c["type"] for c in calls] == ["function"] * 3
+    assert [c["function"]["name"] for c in calls] == ["clone", "read", "rm"]
+    assert [json.loads(c["function"]["arguments"]) for c in calls] == [{}, {"path": "src/app.py"}, {"raw": "junk"}]
+    replies = [m for m in last if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in replies] == ["call_1_0", "call_1_1", "call_4_0"]
+    assert json.loads(replies[1]["content"]) == {"ok": True, "result": "print('v1')\n", "error": None}
+    assert all(m["content"] for m in last if m["role"] == "assistant")
+    for i, message in enumerate(last):  # replies follow their calls with nothing in between
+        for offset, call in enumerate(message.get("tool_calls", []), start=1):
+            assert last[i + offset]["tool_call_id"] == call["id"]
+    assert any(m["role"] == "user" and "submit" in m["content"] for m in last[1:])
+    assert [c["tools"] for c in model.calls] == [model.calls[0]["tools"]] * len(model.calls)
+    assert [s["function"]["name"] for s in model.calls[0]["tools"]][-1] == "dev_check"
+
+
+def test_the_same_script_sends_the_same_requests_anywhere(tmp_path):
+    a, first, _ = lane(tmp_path / "one", list(HAPPY))
+    b, second, _ = lane(tmp_path / "two", list(HAPPY))
+    assert first.calls == second.calls
+    assert str(tmp_path) not in json.dumps(first.calls)
+    assert [e["request_hash"] for e in a.store.events("r1")] == [e["request_hash"] for e in b.store.events("r1")]
+
+
+def test_with_one_call_left_it_submits_and_reports(tmp_path):
+    spec, model, result = lane(tmp_path, ["p", [CLONE, write()], "report"], max_model_calls=3)
+    assert (result.outcome, result.cap) == ("completed", "max_model_calls") and len(model.calls) == 3
+    assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit"] and result.patch_bytes > 0
+    assert result.summary.endswith("report")
+
+
+def test_two_calls_are_a_plan_and_a_report(tmp_path):
+    _, model, result = lane(tmp_path, ["p", "report"], max_model_calls=2)
+    assert (result.outcome, result.cap, result.patch_path) == ("completed", "max_model_calls", None)
+    assert len(model.calls) == 2
+
+
+def test_fewer_than_two_calls_is_refused_before_anything(tmp_path):
+    spec, model, result = lane(tmp_path, [], max_model_calls=1)
+    assert (result.outcome, result.error) == ("failed", "max_model_calls must be at least 2")
+    assert not spec.store.events("r1") and not model.calls
+
+
+def test_the_token_ceiling_submits_without_another_call_and_replays(tmp_path):
+    spec, model, result = lane(tmp_path, ["p", [CLONE, write()]], token_ceiling=150)
+    assert (result.outcome, result.cap) == ("completed", "token_ceiling") and len(model.calls) == 2
+    assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit"] and result.patch_bytes > 0
+    assert result.summary.endswith("token ceiling reached")
+    before = spec.store.events("r1")
+    again = run(run_lane(dataclasses.replace(spec, complete=FakeModel([]))))
+    assert again == result and spec.store.events("r1") == before
+
+
+def test_tool_calls_in_the_report_are_ignored(tmp_path):
+    spec, _, result = lane(tmp_path, ["p", CLONE, write(), "done", "ok", write("late\n")])
+    assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit"] and result.outcome == "completed"
