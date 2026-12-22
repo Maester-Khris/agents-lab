@@ -138,7 +138,7 @@ def run_copy(tmp_path, *args, used=0, active="", model="x/paid-model", models=No
     lab = tmp_path / "lab"
     shutil.copytree(LAB / "job/k8s", lab / "job/k8s")
     (lab / "host").mkdir()
-    for name in ("launch.sh", "quota.py", "run_config.py"):
+    for name in ("launch.sh", "quota.py", "run_config.py", "brief.py"):
         shutil.copy2(LAB / "host" / name, lab / "host" / name)
     (lab / "job/pod").mkdir(parents=True, exist_ok=True)
     (lab / "job/ref").mkdir(parents=True)

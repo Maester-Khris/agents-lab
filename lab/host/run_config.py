@@ -225,29 +225,10 @@ def _prepare_repo_bundle(pack, tmpdir):
 
 
 def _load_brief():
-    if not (HOST_DIR / "brief.py").is_file():
-        return None
     if str(HOST_DIR) not in sys.path:
         sys.path.insert(0, str(HOST_DIR))
     import brief
     return brief
-
-
-def _write_public_files_fallback(pack):
-    """Fallback allowlist writer when run_config.py is run without sibling brief.py."""
-    if str(WRAPPER_DIR) not in sys.path:
-        sys.path.insert(0, str(WRAPPER_DIR))
-    import taskpack
-
-    spec = json.loads((pack.root / "task.json").read_text(encoding="utf-8"))
-    goal_rel = spec.get("goal_file")
-    if isinstance(goal_rel, str):
-        dst = STAGED_PACK / goal_rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(pack.root / goal_rel, dst)
-    spec["check"]["final"]["command"] = taskpack.WITHHELD
-    spec["check"]["final"].pop("min_gain", None)
-    (STAGED_PACK / "task.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
 
 
 def _load_specgen():
@@ -284,11 +265,7 @@ def do_stage(pack_dir):
 
         # Stage only the researchers' allowlist (sanitized task.json and goal_file) plus BASE.
         try:
-            brief = _load_brief()
-            if brief is not None:
-                brief.public_files(pack, STAGED_PACK)
-            else:
-                _write_public_files_fallback(pack)
+            _load_brief().public_files(pack, STAGED_PACK)
         except Exception as exc:
             print(f"stage: cannot stage public pack files: {exc}", file=sys.stderr)
             return 1
