@@ -15,6 +15,7 @@ RUN_TIMEOUT = 300
 READ_LIMIT = 100_000
 OUTPUT_LIMIT = 20_000
 NAME_LIMIT = 100
+COMMAND_LIMIT = 100_000  # the kernel refuses a single argument of 128 KiB
 
 
 class WorkspaceError(Exception):
@@ -64,6 +65,10 @@ class Workspace:
         if not self.repo.is_dir():
             raise WorkspaceError("call clone first")
 
+    def _own_checkout(self):
+        """A command can take away the checkout's own permissions, which would lock out every tool after it."""
+        self.repo.chmod(self.repo.stat().st_mode | 0o700)
+
     def _resolve(self, path: str) -> Path:
         self._need_clone()
         parts = Path(path).parts
@@ -83,9 +88,9 @@ class Workspace:
     def read(self, path: str) -> str:
         with self._lock:
             target = self._resolve(path)
-            if not target.is_file():  # also keeps a pipe from blocking the server
-                raise WorkspaceError(f"not a file: {path!r}")
             try:
+                if not target.is_file():  # also keeps a pipe from blocking the server
+                    raise WorkspaceError(f"not a file: {path!r}")
                 with target.open(encoding="utf-8", errors="replace") as f:
                     return f.read(READ_LIMIT)
             except OSError as err:
@@ -96,9 +101,9 @@ class Workspace:
             target = self._resolve(path)
             if self.pack.is_repo_protected(target.relative_to(self.repo).as_posix()):
                 raise WorkspaceError(f"protected path: {path!r}")
-            if target.exists() and not target.is_file():
-                raise WorkspaceError(f"not a file: {path!r}")
             try:
+                if target.exists() and not target.is_file():
+                    raise WorkspaceError(f"not a file: {path!r}")
                 data = text.encode("utf-8")  # before the file is opened, so bad text loses nothing
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
@@ -111,6 +116,13 @@ class Workspace:
     def run(self, command: str) -> dict:
         with self._lock:
             self._need_clone()
+            try:
+                size = len(command.encode("utf-8"))
+            except UnicodeEncodeError as err:
+                raise WorkspaceError("command is not valid Unicode") from err
+            if "\0" in command or size > COMMAND_LIMIT:
+                raise WorkspaceError(f"command must be at most {COMMAND_LIMIT} bytes, without NUL")
+            self._own_checkout()
             runner = self._runner or (lambda c, d, t: verdict._run_sandboxed(c, d, timeout=t))
             code, out, err, timed_out = runner(command, self.repo, RUN_TIMEOUT)
             return {"exit_code": code, "stdout": out[-OUTPUT_LIMIT:], "stderr": err[-OUTPUT_LIMIT:],
@@ -119,6 +131,7 @@ class Workspace:
     def submit(self) -> dict:
         with self._lock:
             self._need_clone()
+            self._own_checkout()
             # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
             # A folder that cannot be listed could hide one, so it is refused too.
             for folder, dirs, files in os.walk(self.repo, onerror=self._unlistable):

@@ -276,7 +276,7 @@ def test_a_command_cannot_lock_the_next_one_out(brief_dir, tmp_path):
     assert w.submit()["files"] == []
 
 
-@pytest.mark.parametrize("command", ["echo \0", "echo \ud800", "#" * 140_000])
+@pytest.mark.parametrize("command", ["echo \0", "echo \ud800", "#" * 140_000], ids=["nul", "surrogate", "too-long"])
 def test_a_command_that_cannot_be_passed_on_is_refused(ws, command):
     open_before = len(os.listdir("/proc/self/fd"))
     with pytest.raises(WorkspaceError):

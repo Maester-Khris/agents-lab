@@ -187,15 +187,17 @@ def _run_sandboxed(
 
     # No input: the caller's stdin may be a protocol channel. Output goes through pipes, so the run cannot go back and
     # change what was already printed, and only the end of each stream is kept in memory.
-    # bwrap reports on its own descriptor, closed to the command: an "exit-code" record means the command really ran.
+    # bwrap reports on its own descriptor, closed to the command: no "exit-code" record means the sandbox never started it.
     status_read, status_write = os.pipe()
     cmd[1:1] = ["--json-status-fd", str(status_write)]
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 pass_fds=(status_write,), start_new_session=True)
-    except OSError as err:
+    except BaseException as err:
         os.close(status_read)
-        raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
+        if isinstance(err, OSError):
+            raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
+        raise
     finally:
         os.close(status_write)
 
