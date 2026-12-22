@@ -277,7 +277,6 @@ def _run_final_once(
             hidden_dir=hidden_dir,
         )
     finally:
-        _unlock(copy_dir)
         shutil.rmtree(copy_dir, ignore_errors=True)
 
     if timed_out:
@@ -316,15 +315,6 @@ def _files(repo: Path) -> dict[str, tuple[int, bytes]]:
             body = os.fsencode(os.readlink(path)) if stat.S_ISLNK(mode) else path.read_bytes()
             found[path.relative_to(repo).as_posix()] = (mode, body)
     return found
-
-
-def _unlock(folder: Path) -> None:
-    """Give folders back to their owner: a run can lock them, which would stop the cleanup and so the verdict."""
-    os.chmod(folder, 0o700)
-    with os.scandir(folder) as entries:
-        for entry in entries:
-            if entry.is_dir(follow_symlinks=False):
-                _unlock(Path(entry.path))
 
 
 def _make_verdict(
@@ -441,7 +431,6 @@ def grade(
             except SandboxUnavailableError as err:
                 return _make_verdict("error", str(err), min_gain, changed=changed)
             finally:
-                _unlock(dev_copy)
                 shutil.rmtree(dev_copy, ignore_errors=True)
 
             if timed_out:
