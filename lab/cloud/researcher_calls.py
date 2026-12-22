@@ -34,7 +34,7 @@ def _error_label(err: Exception) -> str:
 def _parse_args(raw):
     try:
         return json.loads(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):  # the model writes this; deep nesting is its mistake, not ours
         return raw
 
 
@@ -52,6 +52,7 @@ def litellm_complete(model: Model) -> Complete:
     async def complete(messages: list, tools: list, max_output_tokens: int) -> dict:
         import litellm
 
+        litellm.suppress_debug_info = True  # it prints a banner around every provider error
         kwargs = {
             "model": model.model,
             "api_base": model.base_url,
@@ -125,7 +126,9 @@ async def logged_model_call(spec: LaneSpec, step: int, phase: str, messages: lis
         except Exception as err:
             if attempt == 0 and _retryable(err):
                 continue
-            raise ModelCallError(_error_label(err)) from None
+            label = _error_label(err)
+        # Raised outside the except block, so the provider's text is not even reachable as __context__.
+        raise ModelCallError(label)
 
     usage = response.get("usage")
     if _usable_usage(usage):

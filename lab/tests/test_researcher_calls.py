@@ -1,10 +1,12 @@
 """Model calls: logged before and after, paid once, retried once, never leaking the provider's text."""
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
 
 from contract import FakeModel, Model, reserve_micro_usd
 from gate import CapTripped
+from runlog import StaleWriter
 from researcher_calls import ModelCallError, litellm_complete, logged_model_call
 from researcher_helpers import NODE, make_spec, run
 
@@ -88,7 +90,7 @@ def test_other_errors_are_not_retried_or_quoted(tmp_path, error, text):
     with pytest.raises(ModelCallError) as err:
         call(spec)
     assert str(err.value) == text and len(model.calls) == 1 and event(spec)["attempts"] == 1
-    assert "sk-secret" not in repr(err.value) and (err.value.__cause__ is None and err.value.__suppress_context__)
+    assert "sk-secret" not in repr(err.value) and (err.value.__cause__ is None and err.value.__context__ is None)
 
 
 def test_the_cap_stops_the_retry(tmp_path):
@@ -127,3 +129,41 @@ def test_litellm_is_asked_once_and_its_answer_normalised(monkeypatch):
     assert "fallbacks" not in seen and "api_key" not in seen
     second = run(complete(MESSAGES, [], 64))
     assert second["content"] == "" and second["usage"] is None and second["tool_calls"][0]["args"] == "{bad"
+
+
+def test_deeply_nested_arguments_stay_a_string(monkeypatch):
+    import litellm
+    nested = "[" * 100_000
+    tool = SimpleNamespace(function=SimpleNamespace(name="read", arguments=nested))
+    message = SimpleNamespace(content=None, tool_calls=[tool])
+
+    async def fake(**kwargs):
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="tool_calls")], usage=None)
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    complete = litellm_complete(Model("openai/m", "http://x/v1", 100, 1, 1))
+    assert run(complete(MESSAGES, [], 64))["tool_calls"][0]["args"] == nested
+
+
+def test_a_stale_owner_cannot_start_or_retry(tmp_path):
+    spec = make_spec(tmp_path, complete=FakeModel(["never"]))
+    spec.store.take_over("r1")
+    with pytest.raises(StaleWriter):
+        call(spec)
+    taken = make_spec(tmp_path / "b")
+
+    async def lose_the_run(*_):
+        taken.store.take_over("r1")
+        raise Status(503)
+
+    with pytest.raises(StaleWriter):
+        run(logged_model_call(dataclasses.replace(taken, complete=lose_the_run), 0, "plan", MESSAGES, []))
+
+
+def test_an_interrupted_call_is_made_again_and_counted_twice(tmp_path):
+    spec = make_spec(tmp_path, complete=FakeModel([KeyboardInterrupt(), "ok"]))
+    with pytest.raises(KeyboardInterrupt):
+        call(spec)
+    assert call(spec)["content"] == "ok"
+    e = event(spec)
+    assert e["attempts"] == 2 and e["lost_micro_usd"] == reserve_micro_usd(MESSAGES, [], 100, **RATES)
