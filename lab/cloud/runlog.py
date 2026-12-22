@@ -10,7 +10,7 @@ import time
 
 FINAL = {"passed", "failed", "out_of_budget", "error"}
 _STATUSES = {"created", "running"} | FINAL
-_KINDS = {"model", "tool"}
+_KINDS = {"model", "tool", "launch"}
 
 
 class Conflict(Exception):
@@ -23,6 +23,12 @@ class StaleWriter(Exception):
 
 def _jcopy(value):
     return json.loads(json.dumps(value))
+
+
+def _money(value):
+    if type(value) is not int or value < 0:
+        raise ValueError(f"money must be a whole number of millionths, 0 or more: {value!r}")
+    return value
 
 
 def _hash_request(request):
@@ -80,7 +86,7 @@ class MemoryStore:
             raise ValueError(f"unknown kind: {kind!r}")
         req_hash = _hash_request(request)
         key = (_jcopy(node), _jcopy(step))
-        reserve = _jcopy(reserve_micro_usd)
+        reserve = _money(reserve_micro_usd)
         with self._lock:
             entry = self._runs[run_id]
             run = entry["run"]
@@ -116,7 +122,7 @@ class MemoryStore:
             return _jcopy(existing)
 
     def finish(self, run_id, node, step, response, *, cost_micro_usd=0, fence=0):
-        resp_copy, cost = _jcopy(response), _jcopy(cost_micro_usd)
+        resp_copy, cost = _jcopy(response), _money(cost_micro_usd)
         with self._lock:
             entry = self._runs[run_id]
             run = entry["run"]
@@ -145,6 +151,7 @@ class MemoryStore:
         return {
             "model_calls": sum(e["attempts"] for e in events if e["kind"] == "model"),
             "tool_calls": sum(e["attempts"] for e in events if e["kind"] == "tool"),
+            "launches": sum(e["attempts"] for e in events if e["kind"] == "launch"),
             "steps": len(events),
             "spent_micro_usd": sum(
                 e["reserved_micro_usd"] if e["state"] == "started" else e["cost_micro_usd"] + lost[e["seq"]]
