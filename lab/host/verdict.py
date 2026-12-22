@@ -358,13 +358,28 @@ def _evaluate_lane(
     base_sha = base_file.read_text(encoding="utf-8").strip()
     if not base_sha:
         return _make_verdict("error", "reference pack/BASE is empty", min_gain), True
+    return grade(pack, patch_bytes, bundle, base_sha, repeats=repeats, timeout=timeout, label=lane.name), True
 
-    with tempfile.TemporaryDirectory(prefix=f"verdict-{lane.name}-") as tmp:
+
+def grade(
+    pack: taskpack.TaskPack,
+    patch_bytes: bytes,
+    bundle: Path,
+    base_sha: str,
+    *,
+    repeats: int,
+    timeout: float,
+    label: str = "patch",
+    final: bool = True,
+) -> dict:
+    """Grade one patch against BASE. With final=False, stop after the dev check: the hidden check does not run."""
+    min_gain = pack.check_final.min_gain
+    with tempfile.TemporaryDirectory(prefix=f"verdict-{label}-") as tmp:
         tmp_path = Path(tmp)
         base_repo = tmp_path / "base"
         prep_err = _prepare_baseline(bundle, base_sha, base_repo)
         if prep_err is not None:
-            return _make_verdict("error", prep_err, min_gain), True
+            return _make_verdict("error", prep_err, min_gain)
 
         cand_repo = tmp_path / "cand"
         shutil.copytree(base_repo, cand_repo, symlinks=True)
@@ -374,14 +389,14 @@ def _evaluate_lane(
         apply_proc = _git(["apply", "--binary", str(patch_file)], cwd=cand_repo)
         if apply_proc.returncode != 0:
             err = apply_proc.stderr.decode("utf-8", errors="replace").strip()
-            return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain), True
+            return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain)
 
         add_proc = _git(["add", "-A"], cwd=cand_repo)
         if add_proc.returncode != 0:
-            return _make_verdict("error", "failed to inspect changed paths", min_gain), True
+            return _make_verdict("error", "failed to inspect changed paths", min_gain)
         diff_proc = _git(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD"], cwd=cand_repo)
         if diff_proc.returncode != 0:
-            return _make_verdict("error", "failed to diff changed paths", min_gain), True
+            return _make_verdict("error", "failed to diff changed paths", min_gain)
         _git(["reset", "-q"], cwd=cand_repo)
 
         raw_paths = [p for p in diff_proc.stdout.split(b"\x00") if p]
@@ -394,7 +409,7 @@ def _evaluate_lane(
                 f"changed protected path(s): {', '.join(protected_hits)}",
                 min_gain,
                 changed=changed,
-            ), True
+            )
 
         if pack.check_dev is not None:
             dev_copy = tmp_path / "dev-copy"
@@ -407,7 +422,7 @@ def _evaluate_lane(
                     hidden_dir=None,
                 )
             except SandboxUnavailableError as err:
-                return _make_verdict("error", str(err), min_gain, changed=changed), True
+                return _make_verdict("error", str(err), min_gain, changed=changed)
             finally:
                 shutil.rmtree(dev_copy, ignore_errors=True)
 
@@ -417,7 +432,7 @@ def _evaluate_lane(
                     f"dev check timed out after {timeout}s",
                     min_gain,
                     changed=changed,
-                ), True
+                )
             if rc != 0:
                 detail = stderr.strip().splitlines()[-1] if stderr.strip() else f"exit {rc}"
                 return _make_verdict(
@@ -425,7 +440,11 @@ def _evaluate_lane(
                     f"dev check failed ({detail})",
                     min_gain,
                     changed=changed,
-                ), True
+                )
+
+        if not final:
+            return _make_verdict("pass", "applies, leaves protected paths alone, dev check passes", min_gain,
+                                 changed=changed)
 
         base_scores: list[float] = []
         cand_scores: list[float] = []
@@ -433,17 +452,17 @@ def _evaluate_lane(
             try:
                 b_val, b_err = _run_final_once(pack, base_repo, tmp_path, f"base-{idx}", timeout)
             except SandboxUnavailableError as err:
-                return _make_verdict("error", str(err), min_gain, changed=changed), True
+                return _make_verdict("error", str(err), min_gain, changed=changed)
             if b_val is None:
-                return _make_verdict("error", f"baseline {b_err}", min_gain, changed=changed), True
+                return _make_verdict("error", f"baseline {b_err}", min_gain, changed=changed)
             base_scores.append(b_val)
 
             try:
                 c_val, c_err = _run_final_once(pack, cand_repo, tmp_path, f"cand-{idx}", timeout)
             except SandboxUnavailableError as err:
-                return _make_verdict("error", str(err), min_gain, changed=changed), True
+                return _make_verdict("error", str(err), min_gain, changed=changed)
             if c_val is None:
-                return _make_verdict("fail", f"candidate {c_err}", min_gain, changed=changed), True
+                return _make_verdict("fail", f"candidate {c_err}", min_gain, changed=changed)
             cand_scores.append(c_val)
 
     base_med = float(statistics.median(base_scores))
@@ -457,7 +476,7 @@ def _evaluate_lane(
             candidate=cand_med,
             gain=None,
             changed=changed,
-        ), True
+        )
 
     if pack.check_final.direction == "down":
         gain = (base_med - cand_med) / base_med
@@ -481,7 +500,7 @@ def _evaluate_lane(
         candidate=cand_med,
         gain=gain,
         changed=changed,
-    ), True
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
