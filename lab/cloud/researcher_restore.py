@@ -44,7 +44,7 @@ def restore_workspace(spec: LaneSpec) -> None:
         try:
             spec.workspace.restore(b"")
         except (WorkspaceError, OSError) as err:
-            raise InfraFailure("cannot restore clean base") from err
+            raise InfraFailure("cannot restore clean base") from None
         return
 
     # Step 3: check for unavailable
@@ -59,7 +59,7 @@ def restore_workspace(spec: LaneSpec) -> None:
     try:
         patch_bytes = patch_path.read_bytes()
     except OSError as err:
-        raise InfraFailure(f"checkpoint step-{step}.patch missing") from err
+        raise InfraFailure(f"checkpoint step-{step}.patch missing") from None
 
     actual_sha = hashlib.sha256(patch_bytes).hexdigest()
     if actual_sha != workspace_sha:
@@ -78,4 +78,4 @@ def restore_workspace(spec: LaneSpec) -> None:
     try:
         spec.workspace.restore(patch_bytes)
     except (WorkspaceError, OSError) as err:
-        raise InfraFailure("cannot restore checkpoint") from err
+        raise InfraFailure("cannot restore checkpoint") from None
