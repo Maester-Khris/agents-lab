@@ -5,6 +5,7 @@
 Known limit: the candidate's code shares the sandbox with the hidden check.
 """
 import hashlib
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -45,10 +46,14 @@ class Verifier:
             return {"verdict": "fail", "reason": "patch too large"}
         if not patch.strip():
             return {"verdict": "fail", "reason": "patch is empty"}
-        result = verdict.grade(self.pack, patch, self.bundle, self.base, repeats=self.repeats,
-                               timeout=self.timeout, final=final)
+        # The reason can quote the hidden check, so it stays on the cause, for the host; the message says nothing.
+        try:
+            result = verdict.grade(self.pack, patch, self.bundle, self.base, repeats=self.repeats,
+                                   timeout=self.timeout, final=final)
+        except (OSError, subprocess.SubprocessError) as err:
+            raise VerifierError("the check could not run") from err
         if result["verdict"] == "error":
-            raise VerifierError(result["reason"])
+            raise VerifierError("the check could not run") from RuntimeError(result["reason"])
         return result
 
     def dev(self, patch: bytes) -> dict:
@@ -56,7 +61,7 @@ class Verifier:
         with self._lock:
             seen = self._events(DEV)
             step = next((e["step"] for e in seen if e["step"] == digest), None)
-            used = sum(e["state"] == "done" for e in seen)
+            taken = len(seen) + (step is None)
             if step is None and len(seen) >= self.max_dev:
                 raise DevLimit(f"all {self.max_dev} dev checks are used")
             event = self.store.begin(self.run_id, DEV, digest, "tool", {"patch": digest})
@@ -64,16 +69,13 @@ class Verifier:
                 result = self._grade(patch, final=False)
                 event = self.store.finish(self.run_id, DEV, digest,
                                           {"passed": result["verdict"] == "pass", "reason": result["reason"]})
-                used += 1
-            return {**event["response"], "remaining": max(0, self.max_dev - max(used, len(seen)))}
+            return {**event["response"], "remaining": max(0, self.max_dev - taken)}
 
     def final(self, patch: bytes) -> str:
         digest = hashlib.sha256(patch).hexdigest()
         with self._lock:
-            given = self._events(FINAL)
-            if given and given[0]["step"] != digest:
-                raise Conflict("this run already has its final patch")
-            event = self.store.begin(self.run_id, FINAL, digest, "tool", {"patch": digest})
+            # One fixed step with the patch in the request: the log itself refuses a second patch (Conflict).
+            event = self.store.begin(self.run_id, FINAL, "final", "tool", {"patch": digest})
             if event["state"] != "done":
-                event = self.store.finish(self.run_id, FINAL, digest, self._grade(patch, final=True))
+                event = self.store.finish(self.run_id, FINAL, "final", self._grade(patch, final=True))
             return "pass" if event["response"]["verdict"] == "pass" else "fail"

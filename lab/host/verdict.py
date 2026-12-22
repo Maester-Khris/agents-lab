@@ -303,6 +303,20 @@ def _prepare_baseline(bundle: Path, base_sha: str, dest: Path) -> str | None:
     return None
 
 
+def _files(repo: Path) -> dict[str, tuple[int, bytes]]:
+    """Every file and symlink outside .git, by path: its mode and its bytes or link target."""
+    found: dict[str, tuple[int, bytes]] = {}
+    for folder, dirs, names in os.walk(repo):
+        if Path(folder) == repo and ".git" in dirs:
+            dirs.remove(".git")
+        for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
+            path = Path(folder) / name
+            mode = path.lstat().st_mode
+            body = os.fsencode(os.readlink(path)) if stat.S_ISLNK(mode) else path.read_bytes()
+            found[path.relative_to(repo).as_posix()] = (mode, body)
+    return found
+
+
 def _make_verdict(
     verdict: str,
     reason: str,
@@ -391,16 +405,9 @@ def grade(
             err = apply_proc.stderr.decode("utf-8", errors="replace").strip()
             return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain)
 
-        add_proc = _git(["add", "-A"], cwd=cand_repo)
-        if add_proc.returncode != 0:
-            return _make_verdict("error", "failed to inspect changed paths", min_gain)
-        diff_proc = _git(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD"], cwd=cand_repo)
-        if diff_proc.returncode != 0:
-            return _make_verdict("error", "failed to diff changed paths", min_gain)
-        _git(["reset", "-q"], cwd=cand_repo)
-
-        raw_paths = [p for p in diff_proc.stdout.split(b"\x00") if p]
-        changed = sorted({p.decode("utf-8", errors="replace") for p in raw_paths})
+        # Compared on disk, not through git: a patch's own .gitignore or .gitattributes must not decide what changed.
+        before, after = _files(base_repo), _files(cand_repo)
+        changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
         protected_hits = [p for p in changed if pack.is_repo_protected(p)]
         if protected_hits:
