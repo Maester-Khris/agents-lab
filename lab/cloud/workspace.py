@@ -1,0 +1,107 @@
+"""The researcher's tools: one checkout of the brief's repo, with read, write, run and submit held inside it."""
+import os
+import sys
+import threading
+from pathlib import Path
+
+_LAB = Path(__file__).resolve().parent.parent
+sys.path[:0] = [p for p in (str(_LAB / "host"), str(_LAB / "job" / "wrapper")) if p not in sys.path]
+
+import taskpack  # noqa: E402
+import verdict  # noqa: E402
+
+RUN_TIMEOUT = 300
+READ_LIMIT = 100_000
+OUTPUT_LIMIT = 20_000
+
+
+class WorkspaceError(Exception):
+    """A tool call that is refused; the message is meant for the model."""
+
+
+class Workspace:
+    """Trust boundary: candidate code can write anywhere in the checkout, so host git keeps its directory outside
+    it (no config or hook is ever read from the checkout) and runs with global and system config off.
+    One lock covers the tools that touch files, so a running command cannot swap a path under a check."""
+
+    def __init__(self, brief_dir, root, *, runner=None):
+        self.brief = Path(brief_dir).resolve()
+        self.pack = taskpack.load(self.brief)
+        self.base = (self.brief / "BASE").read_text().strip()
+        root = Path(root).resolve()
+        self.repo, self.git_dir, self.patch = root / "repo", root / "git", root / "submission.patch"
+        self._runner = runner
+        self._lock = threading.Lock()
+
+    def _git(self, *args):
+        done = verdict._git([f"--git-dir={self.git_dir}", f"--work-tree={self.repo}", *args], cwd=self.repo)
+        if done.returncode:
+            raise WorkspaceError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+        return done.stdout
+
+    def clone(self) -> str:
+        with self._lock:
+            if self.repo.is_dir():
+                return "already cloned; your edits are kept"
+            self.repo.parent.mkdir(parents=True, exist_ok=True)
+            done = verdict._git(["clone", "-q", "--bare", str(self.brief / "repo.bundle"), str(self.git_dir)])
+            if done.returncode:
+                raise WorkspaceError(f"clone failed: {done.stderr.decode(errors='replace').strip()}")
+            self.repo.mkdir()
+            self._git("checkout", "-q", "--detach", self.base)
+            return f"cloned at {self.base[:12]}"
+
+    def _need_clone(self):
+        if not self.repo.is_dir():
+            raise WorkspaceError("call clone first")
+
+    def _resolve(self, path: str) -> Path:
+        self._need_clone()
+        parts = Path(path).parts
+        if not parts or Path(path).is_absolute() or ".." in parts or ".git" in parts:
+            raise WorkspaceError(f"path must be relative, inside the checkout: {path!r}")
+        target = (self.repo / path).resolve()
+        if self.repo not in target.parents:
+            raise WorkspaceError(f"path leads outside the checkout: {path!r}")
+        return target
+
+    def read(self, path: str) -> str:
+        with self._lock:
+            target = self._resolve(path)
+            if not target.is_file():  # also keeps a pipe from blocking the server
+                raise WorkspaceError(f"not a file: {path!r}")
+            with target.open(encoding="utf-8", errors="replace") as f:
+                return f.read(READ_LIMIT)
+
+    def write(self, path: str, text: str) -> str:
+        with self._lock:
+            target = self._resolve(path)
+            if self.pack.is_repo_protected(target.relative_to(self.repo).as_posix()):
+                raise WorkspaceError(f"protected path: {path!r}")
+            if target.exists() and not target.is_file():
+                raise WorkspaceError(f"not a file: {path!r}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            return f"wrote {path}"
+
+    def run(self, command: str) -> dict:
+        with self._lock:
+            self._need_clone()
+            runner = self._runner or (lambda c, d, t: verdict._run_sandboxed(c, d, timeout=t))
+            code, out, err, timed_out = runner(command, self.repo, RUN_TIMEOUT)
+            return {"exit_code": code, "stdout": out[-OUTPUT_LIMIT:], "stderr": err[-OUTPUT_LIMIT:],
+                    "timed_out": timed_out}
+
+    def submit(self) -> dict:
+        with self._lock:
+            self._need_clone()
+            # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
+            for folder, dirs, files in os.walk(self.repo):
+                if ".git" in (dirs + files) and Path(folder) != self.repo:
+                    raise WorkspaceError(f"remove the nested repository in {Path(folder).relative_to(self.repo)}")
+            self._git("add", "-A")
+            diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames")
+            patch = self._git(*diff, "--binary", self.base)
+            names = self._git(*diff, "--name-only", "-z", self.base)
+            self.patch.write_bytes(patch)
+            return {"patch_bytes": len(patch), "files": sorted(n.decode() for n in names.split(b"\0") if n)}
