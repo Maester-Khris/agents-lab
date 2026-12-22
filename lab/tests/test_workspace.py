@@ -265,3 +265,39 @@ def test_a_command_cannot_pass_itself_off_as_a_broken_sandbox(brief_dir, tmp_pat
         assert out["exit_code"] != 0 and "bwrap: x" in out["stderr"]
     with pytest.raises(verdict.SandboxUnavailableError):
         verdict._run_sandboxed("true", tmp_path / "missing", timeout=30)
+
+
+def test_a_command_cannot_lock_the_next_one_out(brief_dir, tmp_path):
+    w = Workspace(brief_dir, tmp_path / "ws")
+    w.clone()
+    w.run("chmod 000 /pack/repo")
+    assert w.run("echo back")["stdout"] == "back\n"
+    w.run("chmod 000 /pack/repo")
+    assert w.submit()["files"] == []
+
+
+@pytest.mark.parametrize("command", ["echo \0", "echo \ud800", "#" * 140_000])
+def test_a_command_that_cannot_be_passed_on_is_refused(ws, command):
+    open_before = len(os.listdir("/proc/self/fd"))
+    with pytest.raises(WorkspaceError):
+        ws.run(command)
+    assert len(os.listdir("/proc/self/fd")) == open_before
+
+
+def test_a_failed_start_leaves_no_descriptor_open(tmp_path):
+    open_before = len(os.listdir("/proc/self/fd"))
+    with pytest.raises(ValueError):
+        verdict._run_sandboxed("echo \0", tmp_path, timeout=10)
+    assert len(os.listdir("/proc/self/fd")) == open_before
+
+
+def test_paths_that_cannot_be_looked_at_are_refused(ws):
+    ws.run("mkdir d; echo x > d/f; chmod 000 d")
+    try:
+        for path in ("d/f", "a" * 300):
+            with pytest.raises(WorkspaceError):
+                ws.read(path)
+            with pytest.raises(WorkspaceError):
+                ws.write(path, "x")
+    finally:
+        ws.run("chmod 755 d")
