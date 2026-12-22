@@ -114,8 +114,8 @@ def test_the_default_runner_is_the_network_less_sandbox(brief_dir, tmp_path, mon
     monkeypatch.setenv("LEAKY", "1")
     w = Workspace(brief_dir, tmp_path / "ws")
     w.clone()
-    out = w.run("echo ${LEAKY:-clean}; cat /proc/net/dev | grep -c :; ls /pack/hidden")
-    assert out["stdout"].split()[:2] == ["clean", "1"] and out["exit_code"] != 0
+    out = w.run("echo ${LEAKY:-clean}; tail -n +2 /proc/net/route | wc -l; ls /pack/hidden")
+    assert out["stdout"].split()[:2] == ["clean", "0"] and out["exit_code"] != 0
     monkeypatch.setattr(verdict, "BWRAP", "/nonexistent/bwrap")
     with pytest.raises(verdict.SandboxUnavailableError):
         w.run("true")
