@@ -120,3 +120,28 @@ def test_the_default_runner_is_the_network_less_sandbox(brief_dir, tmp_path, mon
     with pytest.raises(verdict.SandboxUnavailableError):
         w.run("true")
     assert workspace.RUN_TIMEOUT > 0
+
+
+def test_a_nested_repo_is_refused_before_host_git_sees_it(ws, tmp_path):
+    marker = tmp_path / "pwned"
+    ws.run("git init -q sub && echo a > sub/f && git -C sub add f && git -C sub -c user.name=t -c user.email=t@e.invalid"
+           " commit -qm a && printf '[core]\\n\\tfsmonitor = touch %s\\n' >> sub/.git/config && echo b >> sub/f" % marker)
+    for _ in range(2):
+        with pytest.raises(WorkspaceError, match="nested"):
+            ws.submit()
+    assert not marker.exists()
+
+
+def test_a_read_of_something_that_is_not_a_file_is_refused(ws):
+    ws.run("mkfifo pipe")
+    for path in ("pipe", "src", "missing"):
+        with pytest.raises(WorkspaceError):
+            ws.read(path)
+    with pytest.raises(WorkspaceError):
+        ws.write("pipe", "x")
+
+
+def test_binary_output_does_not_break_the_sandbox_runner(brief_dir, tmp_path):
+    w = Workspace(brief_dir, tmp_path / "ws")
+    w.clone()
+    assert w.run("printf '\\377\\376ok'")["stdout"].endswith("ok")
