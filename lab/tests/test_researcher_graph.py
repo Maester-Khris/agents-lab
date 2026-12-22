@@ -16,9 +16,9 @@ def write(text="print('v2')\n"):
     return {"name": "write", "args": {"path": "src/app.py", "text": text}}
 
 
-def lane(tmp_path, script, *, passed=True, **over):
+def lane(tmp_path, script, *, passed=True, brief=None, **over):
     model = FakeModel(script)
-    spec = make_spec(tmp_path, complete=model,
+    spec = make_spec(tmp_path, complete=model, brief=brief,
                      dev_check=lambda patch: {"passed": passed, "reason": "", "remaining": 1})
     spec = dataclasses.replace(spec, **over) if over else spec
     result = run(run_lane(spec))
@@ -85,7 +85,7 @@ def test_the_messages_are_ones_a_provider_accepts(tmp_path):
 
 def test_the_same_script_sends_the_same_requests_anywhere(tmp_path):
     a, first, _ = lane(tmp_path / "one", list(HAPPY))
-    b, second, _ = lane(tmp_path / "two", list(HAPPY))
+    b, second, _ = lane(tmp_path / "two", list(HAPPY), brief=a.workspace.brief)
     assert first.calls == second.calls
     assert str(tmp_path) not in json.dumps(first.calls)
     assert [e["request_hash"] for e in a.store.events("r1")] == [e["request_hash"] for e in b.store.events("r1")]

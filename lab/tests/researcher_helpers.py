@@ -25,7 +25,9 @@ def make_brief(tmp_path):
     return tmp_path / "out" / "brief"
 
 
-def make_spec(tmp_path, *, runner=fake_runner, complete=None, dev_check=None, dev_command="true", caps=None):
+def make_spec(tmp_path, *, runner=fake_runner, complete=None, dev_check=None, dev_command="true", caps=None,
+              brief=None):
+    """Pass one `brief` to runs that must send identical requests: each new one has its own base commit."""
     store = MemoryStore()
     store.create("r1", {}, {"deadline": 4e9, "max_micro_usd": 10**9, "max_model_calls": 50, "max_launches": 9,
                             "max_calls": 500, **(caps or {})})
@@ -33,7 +35,7 @@ def make_spec(tmp_path, *, runner=fake_runner, complete=None, dev_check=None, de
     return LaneSpec(
         run_id="r1", lane_name="alpha", lane_id="alpha#1", fence=0, goal="g", lane_brief="b",
         protected=("tests/",), dev_command=dev_command, lane_root=root,
-        workspace=Workspace(make_brief(tmp_path), root, runner=runner),
+        workspace=Workspace(brief or make_brief(tmp_path), root, runner=runner),
         model=Model("openai/m", "http://127.0.0.1:1/v1", 100, 1_000_000, 2_000_000),
         max_model_calls=10, token_ceiling=100_000, store=store, admit=gate(),
         dev_check=dev_check or (lambda patch: {"passed": True, "reason": "", "remaining": 1}), complete=complete)

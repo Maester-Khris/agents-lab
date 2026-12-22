@@ -172,7 +172,7 @@ def test_resume_from_every_step(tmp_path):
 
     for step in range(len(hashes)):
         for point in ("begun", "unrecorded"):
-            spec = make_spec(tmp_path / f"{step}-{point}", runner=fake_runner)
+            spec = make_spec(tmp_path / f"{step}-{point}", runner=fake_runner, brief=control.workspace.brief)
             restore_store = kill_at(spec.store, step, point)
             with pytest.raises(BaseException) as err:
                 run(run_lane(dataclasses.replace(spec, complete=FakeModel(list(SCRIPT)))))
