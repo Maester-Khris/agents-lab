@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Launch one researcher per lane of a task pack:  host/launch.sh PACK_DIR [MINUTES] [MAX_REQUESTS_PER_RESEARCHER]
 # Needs the cluster set up and job/ mounted. DRY=1 only prints the jobs it would apply.
+# Ends with a verdict; exit codes: 0 a lane passed, 1 none passed, 2 a lane did no work or the check could not run.
 set -eu
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -127,7 +128,15 @@ done
 run_stamp="$(date +%Y-%m-%d-%H%M%S)"
 for lane in "${lanes[@]}"; do
   results="$ROOT/job/results-$lane"
-  if [ -e "$results/ledger.jsonl" ] || [ -e "$results/REPORT.md" ] || [ -e "$results/results.jsonl" ]; then
+  # Move any prior run artifacts (a stale patch could be graded as the new run's work, and a stale run.json holds an expired deadline).
+  move_run=0
+  for marker in ledger.jsonl REPORT.md results.jsonl final.patch verdict.json .agent-state; do
+    if [ -e "$results/$marker" ] || [ -L "$results/$marker" ]; then
+      move_run=1
+      break
+    fi
+  done
+  if [ "$move_run" -eq 1 ]; then
     mkdir -p "$ROOT/host/runs/$run_stamp"
     mv "$results" "$ROOT/host/runs/$run_stamp/results-$lane"
   fi
@@ -148,3 +157,4 @@ export RUN_MINUTES="$minutes" MAX_RUNNER_REQUESTS="$requests"
 render | kubectl -n "$namespace" apply -f -
 "$ROOT/host/director.py" --pack "$PACK_DIR" watch
 "$ROOT/host/director.py" --pack "$PACK_DIR" finish
+python3 "$ROOT/host/verdict.py" "$PACK_DIR"
