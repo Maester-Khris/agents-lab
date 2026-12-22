@@ -52,9 +52,9 @@ def test_it_starts_mounts_builds_and_applies_for_the_pack(tmp_path):
     assert "minikube start -p agent" in log
     assert f"{lab}/job:/mnt/job" in log and "mount -p agent" in log
     assert "minikube image build -p agent -t lab-agent:local" in log and "image load -p agent redis:7-alpine" in log
-    assert log.count("apply -f -") == 6
+    assert log.count("apply -f -") == 6 + len(LANES)
     assert "name: lab-demo" in applied and "10.1.2.3" in applied
-    assert "__NAMESPACE__" not in applied and "__HOST_IP__" not in applied
+    assert "__NAMESPACE__" not in applied and "__HOST_IP__" not in applied and "__LANE__" not in applied
     for lane in LANES:
         assert (lab / f"job/results-{lane}/inbox").is_dir()
 
@@ -78,10 +78,14 @@ def test_dry_run_prints_the_steps_and_runs_nothing(tmp_path):
     assert log == "" and not (lab / "job/results-measurement").exists()
 
 
-def test_lanes_without_storage_are_refused_before_anything_runs(tmp_path):
-    done, _, log, _ = run_setup(tmp_path, lanes=("alpha", "beta"))
-    assert done.returncode == 2 and "alpha" in done.stderr and "10-storage.yaml" in done.stderr
-    assert log == ""
+def test_any_pack_gets_storage_for_its_own_lanes(tmp_path):
+    done, lab, log, applied = run_setup(tmp_path, lanes=("alpha", "beta", "gamma"))
+    assert done.returncode == 0, done.stderr
+    assert log.count("apply -f -") == 6 + 3
+    for lane in ("alpha", "beta", "gamma"):
+        assert f"name: results-{lane}," in applied and f"name: workspace-{lane}," in applied
+        assert (lab / f"job/results-{lane}/inbox").is_dir()
+    assert "request-path" not in applied
 
 
 def test_the_script_never_touches_a_key_file():
