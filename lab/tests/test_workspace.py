@@ -341,3 +341,20 @@ def test_a_broken_sandbox_is_remembered_apart_from_the_message(brief_dir, tmp_pa
     with pytest.raises(verdict.SandboxUnavailableError):
         w.run("true")
     assert isinstance(w.sandbox_error, verdict.SandboxUnavailableError)
+
+
+def test_restore_copes_with_a_tree_too_awkward_to_delete(ws):
+    saved = ws.snapshot()
+    ws.run("i=0; while [ $i -lt 1500 ]; do mkdir d && cd d; i=$((i+1)); done; echo x > f")
+    ws.restore(saved)
+    assert ws.read("src/app.py") == "print('v1')\n" and not (ws.repo / "d").exists()
+
+
+def test_snapshots_name_objects_in_full_and_a_dead_lock_is_cleared(ws, tmp_path):
+    ws.write("src/app.py", "changed\n")
+    saved = ws.snapshot()
+    index = [line for line in saved.split(b"\n") if line.startswith(b"index ")][0]
+    assert len(index.split()[1].split(b"..")[0]) == 40
+    (tmp_path / "ws" / "git" / "HEAD.lock").write_text("")
+    ws.restore(saved)
+    assert ws.snapshot() == saved
