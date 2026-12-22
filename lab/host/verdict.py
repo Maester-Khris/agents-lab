@@ -19,6 +19,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 
 LAB = Path(__file__).resolve().parent.parent
 JOB = LAB / "job"
@@ -30,6 +31,9 @@ if _WRAPPER_DIR not in sys.path:
 import taskpack  # noqa: E402
 
 BWRAP = "bwrap"
+# Bounds on untrusted runs: how much of each output stream is kept, and the largest file a run may write.
+OUTPUT_TAIL = 1_000_000
+FILE_LIMIT = 256 * 1024 * 1024
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -136,7 +140,7 @@ def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
     if cwd is not None:
         cmd.extend(["-C", str(cwd)])
     cmd.extend(args)
-    return subprocess.run(cmd, env=env, capture_output=True)
+    return subprocess.run(cmd, env=env, capture_output=True, stdin=subprocess.DEVNULL)
 
 
 def _run_sandboxed(
@@ -177,35 +181,62 @@ def _run_sandboxed(
         "--chdir", chdir,
         "--setenv", "HOME", "/tmp",
         "--setenv", "PATH", "/tmp/bin:/usr/bin:/bin",
+        "/usr/bin/prlimit", f"--fsize={FILE_LIMIT}", "--",
         "/bin/sh", "-c", command,
     ])
 
+    # No input: the caller's stdin may be a protocol channel. Output goes through pipes, so the run cannot go back and
+    # change what was already printed, and only the end of each stream is kept in memory.
+    # bwrap reports on its own descriptor, closed to the command: no "exit-code" record means the sandbox never started it.
+    status_read, status_write = os.pipe()
+    cmd[1:1] = ["--json-status-fd", str(status_write)]
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
-    except OSError as err:
-        raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                pass_fds=(status_write,), start_new_session=True)
+    except BaseException as err:
+        os.close(status_read)
+        if isinstance(err, OSError):
+            raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
+        raise
+    finally:
+        os.close(status_write)
 
+    tails = [bytearray(), bytearray()]
+    readers = [threading.Thread(target=_drain, args=pair, daemon=True)
+               for pair in zip((proc.stdout, proc.stderr), tails)]
+    for reader in readers:
+        reader.start()
     timed_out = False
     try:
-        stdout, stderr = proc.communicate(timeout=timeout)
+        proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        stdout, stderr = proc.communicate()
-        return -1, stdout or "", stderr or "", True
+        proc.wait()
+    for reader in readers:
+        reader.join(timeout=10)
+    stdout, stderr = (bytes(tail).decode("utf-8", errors="replace") for tail in tails)
 
-    if proc.returncode != 0 and not stdout and (stderr or "").lstrip().startswith("bwrap:"):
-        raise SandboxUnavailableError(stderr.strip())
-    return proc.returncode, stdout or "", stderr or "", timed_out
+    os.set_blocking(status_read, False)
+    with os.fdopen(status_read, "rb") as status_file:
+        status = status_file.read() or b""
+
+    if timed_out:
+        return -1, stdout, stderr, True
+    if b'"exit-code"' not in status:
+        raise SandboxUnavailableError(stderr.strip() or f"the sandbox did not run the command (exit {proc.returncode})")
+    return proc.returncode, stdout, stderr, False
+
+
+def _drain(stream, tail: bytearray) -> None:
+    """Read a pipe to its end, keeping only the last OUTPUT_TAIL bytes."""
+    with stream:
+        while chunk := stream.read1(65536):
+            tail += chunk
+            del tail[:-OUTPUT_TAIL]
 
 
 def _parse_metric_output(stdout: str, metric: str) -> float | None:
