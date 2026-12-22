@@ -186,6 +186,7 @@ def _run_sandboxed(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",  # candidate output may not be UTF-8
             start_new_session=True,
         )
     except OSError as err:
