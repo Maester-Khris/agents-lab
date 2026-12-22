@@ -6,7 +6,7 @@ import pytest
 
 import verdict
 from helpers import git, make_repo
-from runlog import Conflict, MemoryStore
+from runlog import Conflict, MemoryStore, StaleWriter
 from verifier import DevLimit, Verifier, VerifierError
 
 SCORE = """import json, pathlib
@@ -163,3 +163,12 @@ def test_a_locked_folder_still_ends_in_a_verdict(tmp_path, command):
     (w.holdout / "task.json").write_text(json.dumps(spec))
     w.verifier = Verifier(w.holdout, w.bundle, w.store, "r", repeats=1)
     assert w.verifier.final(w.patch({"value.txt": "80\n"})) == "fail"
+
+
+def test_a_new_owner_of_the_run_can_still_verify(tmp_path):
+    w = World(tmp_path)
+    fence = w.store.take_over("r")
+    with pytest.raises(StaleWriter):
+        w.verifier.dev(w.patch({"value.txt": "1\n"}))
+    again = Verifier(w.holdout, w.bundle, w.store, "r", repeats=1, fence=fence)
+    assert again.dev(w.patch({"value.txt": "2\n"}))["passed"] and again.final(w.patch({"value.txt": "80\n"})) == "pass"

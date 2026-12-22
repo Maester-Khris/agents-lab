@@ -301,3 +301,43 @@ def test_paths_that_cannot_be_looked_at_are_refused(ws):
                 ws.write(path, "x")
     finally:
         ws.run("chmod 755 d")
+
+
+def test_a_snapshot_restores_the_checkout_on_a_fresh_disk(ws, brief_dir, tmp_path):
+    ws.write("src/app.py", "print('v2')\n")
+    ws.run("echo new > added.txt; rm tests/test_app.py")
+    saved = ws.snapshot()
+    assert not (tmp_path / "ws" / "submission.patch").exists()
+    other = Workspace(brief_dir, tmp_path / "other", runner=fake_runner)
+    other.restore(saved)
+    assert other.read("src/app.py") == "print('v2')\n" and other.read("added.txt") == "new\n"
+    assert not (other.repo / "tests/test_app.py").exists() and other.snapshot() == saved
+
+
+def test_restore_drops_later_edits_even_from_locked_folders(ws):
+    clean = ws.snapshot()
+    ws.run("echo x > junk; mkdir locked; touch locked/f; chmod 000 locked")
+    ws.restore(clean)
+    assert ws.snapshot() == clean == b""
+    assert not (ws.repo / "junk").exists() and not (ws.repo / "locked").exists()
+
+
+def test_a_bad_patch_leaves_the_checkout_alone(ws):
+    ws.write("src/app.py", "mine\n")
+    for patch in (b"not a patch", b"diff --git a/.git/config b/.git/config\nnew file mode 100644\n--- /dev/null\n"
+                                  b"+++ b/.git/config\n@@ -0,0 +1 @@\n+x\n"):
+        with pytest.raises(WorkspaceError):
+            ws.restore(patch)
+    assert ws.read("src/app.py") == "mine\n"
+
+
+def test_a_broken_sandbox_is_remembered_apart_from_the_message(brief_dir, tmp_path, monkeypatch):
+    w = Workspace(brief_dir, tmp_path / "ws")
+    w.clone()
+    with pytest.raises(WorkspaceError):
+        w.read("SANDBOX_UNAVAILABLE")
+    assert w.sandbox_error is None
+    monkeypatch.setattr(verdict, "BWRAP", "/nonexistent/bwrap")
+    with pytest.raises(verdict.SandboxUnavailableError):
+        w.run("true")
+    assert isinstance(w.sandbox_error, verdict.SandboxUnavailableError)
