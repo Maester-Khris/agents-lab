@@ -68,8 +68,14 @@ class Workspace:
         parts = Path(path).parts
         if not parts or Path(path).is_absolute() or ".." in parts or ".git" in parts:
             raise WorkspaceError(f"path must be relative, inside the checkout: {path!r}")
-        target = (self.repo / path).resolve()
-        if self.repo not in target.parents:
+        try:  # a NUL byte or a symlink loop
+            target = (self.repo / path).resolve()
+            target.stat()
+        except FileNotFoundError:
+            pass
+        except (ValueError, RuntimeError, OSError) as err:
+            raise WorkspaceError(f"unusable path: {path!r}") from err
+        if self.repo not in target.parents or ".git" in target.relative_to(self.repo).parts:
             raise WorkspaceError(f"path leads outside the checkout: {path!r}")
         return target
 
@@ -114,8 +120,8 @@ class Workspace:
             self._git("read-tree", self.base)
             self._git("add", "-A")
             diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames")
-            patch = self._git(*diff, "--binary", self.base)
-            names = self._git(*diff, "--name-only", "-z", self.base)
+            patch = self._git(*diff, "--binary", self.base, "--")
+            names = self._git(*diff, "--name-only", "-z", self.base, "--")
             ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "-z")
             self.patch.write_bytes(patch)
             return {"patch_bytes": len(patch), "files": _names(names), "ignored": _names(ignored)}
