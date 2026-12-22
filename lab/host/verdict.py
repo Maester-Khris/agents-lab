@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""Host-side verdict runner for completed task pack lanes.
+
+Grades each lane from its saved patch against the host's reference bundle and
+hidden final check inside a network-isolated bwrap sandbox, never trusting any
+metrics reported by the agent.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import signal
+import stat
+import statistics
+import subprocess
+import sys
+import tempfile
+
+LAB = Path(__file__).resolve().parent.parent
+JOB = LAB / "job"
+
+_WRAPPER_DIR = str(LAB / "job" / "wrapper")
+if _WRAPPER_DIR not in sys.path:
+    sys.path.insert(0, _WRAPPER_DIR)
+
+import taskpack  # noqa: E402
+
+BWRAP = "bwrap"
+
+
+class SandboxUnavailableError(RuntimeError):
+    """Raised when the bwrap sandbox cannot be started."""
+
+
+def _read_regular_no_follow(path_or_name: str | Path, *, dir_fd: int | None = None) -> bytes | None:
+    """Open a regular file without following symlinks and return its contents, or None."""
+    try:
+        fd = os.open(path_or_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _write_all_fd(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        view = view[written:]
+
+
+def _open_dir_no_follow(path: str | Path, *, dir_fd: int | None = None) -> int | None:
+    """Open a directory without following symlinks, returning its fd or None."""
+    try:
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except OSError:
+        return None
+
+
+def _has_recorded_work(folder_fd: int) -> tuple[bool, str]:
+    """Return (True, '') if .agent-state/segments.jsonl has a line with tool_calls > 0."""
+    state_fd = _open_dir_no_follow(".agent-state", dir_fd=folder_fd)
+    if state_fd is None:
+        return False, "missing .agent-state directory"
+    try:
+        raw = _read_regular_no_follow("segments.jsonl", dir_fd=state_fd)
+    finally:
+        os.close(state_fd)
+    if raw is None:
+        return False, "missing .agent-state/segments.jsonl"
+
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        tool_calls = entry.get("tool_calls")
+        if isinstance(tool_calls, (int, float)) and not isinstance(tool_calls, bool) and tool_calls > 0:
+            return True, ""
+    return False, "no tool calls recorded"
+
+
+def _write_verdict_file(folder: Path, payload: dict) -> None:
+    """Write <folder>/verdict.json atomically without following symlinks."""
+    folder_fd = _open_dir_no_follow(folder)
+    if folder_fd is None:
+        return
+    try:
+        try:
+            os.unlink("verdict.json", dir_fd=folder_fd)
+        except FileNotFoundError:
+            pass
+        except IsADirectoryError:
+            shutil.rmtree(folder / "verdict.json")
+        fd = os.open(
+            "verdict.json",
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+            dir_fd=folder_fd,
+        )
+        try:
+            data = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+            _write_all_fd(fd, data)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(folder_fd)
+
+
+def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run git with global and system config disabled."""
+    env = os.environ.copy()
+    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    cmd = ["git"]
+    if cwd is not None:
+        cmd.extend(["-C", str(cwd)])
+    cmd.extend(args)
+    return subprocess.run(cmd, env=env, capture_output=True)
+
+
+def _run_sandboxed(
+    command: str,
+    repo_dir: Path,
+    *,
+    timeout: float,
+    hidden_dir: Path | None = None,
+) -> tuple[int, str, str, bool]:
+    """Execute command inside a network-isolated bwrap sandbox.
+
+    Known limit: the candidate's code shares the sandbox with the check, so hostile
+    code could read it or fake its output; a separate verifier closes that later.
+    """
+    # Read BWRAP at call time so tests can monkeypatch verdict.BWRAP.
+    chdir = "/pack" if hidden_dir is not None else "/pack/repo"
+    cmd = [
+        BWRAP,
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--ro-bind", "/usr", "/usr",
+        "--symlink", "usr/bin", "/bin",
+        "--symlink", "usr/lib", "/lib",
+        "--symlink", "usr/lib64", "/lib64",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--dir", "/tmp/bin",
+        "--symlink", "/usr/bin/python3", "/tmp/bin/python",
+        "--dir", "/pack",
+        "--bind", str(repo_dir.resolve()), "/pack/repo",
+    ]
+    if hidden_dir is not None and hidden_dir.is_dir():
+        cmd.extend(["--ro-bind", str(hidden_dir.resolve()), "/pack/hidden"])
+    cmd.extend([
+        "--chdir", chdir,
+        "--setenv", "HOME", "/tmp",
+        "--setenv", "PATH", "/tmp/bin:/usr/bin:/bin",
+        "/bin/sh", "-c", command,
+    ])
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError as err:
+        raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
+
+    timed_out = False
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = proc.communicate()
+        return -1, stdout or "", stderr or "", True
+
+    if proc.returncode != 0 and not stdout and (stderr or "").lstrip().startswith("bwrap:"):
+        raise SandboxUnavailableError(stderr.strip())
+    return proc.returncode, stdout or "", stderr or "", timed_out
+
+
+def _parse_metric_output(stdout: str, metric: str) -> float | None:
+    """Parse the last stdout line as JSON with ok=true and a finite numeric metric."""
+    lines = stdout.splitlines()
+    if not lines:
+        return None
+    try:
+        obj = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict) or obj.get("ok") is not True:
+        return None
+    if metric not in obj:
+        return None
+    val = obj[metric]
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        return None
+    return float(val)
+
+
+def _run_final_once(
+    pack: taskpack.TaskPack,
+    src_repo: Path,
+    work_dir: Path,
+    label: str,
+    timeout: float,
+) -> tuple[float | None, str]:
+    """Run check.final.command once on a fresh copy of src_repo inside the sandbox."""
+    copy_dir = work_dir / label
+    shutil.copytree(src_repo, copy_dir, symlinks=True)
+    hidden_dir = pack.root / "hidden"
+    try:
+        rc, stdout, stderr, timed_out = _run_sandboxed(
+            pack.check_final.command,
+            copy_dir,
+            timeout=timeout,
+            hidden_dir=hidden_dir,
+        )
+    finally:
+        shutil.rmtree(copy_dir, ignore_errors=True)
+
+    if timed_out:
+        return None, f"final check timed out after {timeout}s"
+    if rc != 0:
+        detail = stderr.strip().splitlines()[-1] if stderr.strip() else f"exit {rc}"
+        return None, f"final check failed ({detail})"
+    value = _parse_metric_output(stdout, pack.check_final.metric)
+    if value is None:
+        return None, f"final check printed no usable result for metric {pack.check_final.metric!r}"
+    return value, ""
+
+
+def _prepare_baseline(bundle: Path, base_sha: str, dest: Path) -> str | None:
+    """Clone bundle into dest and check out base_sha; return error reason or None."""
+    clone_proc = _git(["clone", "--quiet", str(bundle), str(dest)])
+    if clone_proc.returncode != 0:
+        err = clone_proc.stderr.decode("utf-8", errors="replace").strip()
+        return f"failed to clone bundle: {err}"
+    co_proc = _git(["checkout", "--quiet", "--detach", base_sha], cwd=dest)
+    if co_proc.returncode != 0:
+        err = co_proc.stderr.decode("utf-8", errors="replace").strip()
+        return f"failed to checkout BASE {base_sha}: {err}"
+    return None
+
+
+def _make_verdict(
+    verdict: str,
+    reason: str,
+    min_gain: float | None,
+    *,
+    baseline: float | None = None,
+    candidate: float | None = None,
+    gain: float | None = None,
+    changed: list[str] | None = None,
+) -> dict:
+    return {
+        "verdict": verdict,
+        "reason": reason,
+        "baseline": baseline,
+        "candidate": candidate,
+        "gain": gain,
+        "min_gain": min_gain,
+        "changed": changed if changed is not None else [],
+    }
+
+
+def _evaluate_lane(
+    pack: taskpack.TaskPack,
+    lane: taskpack.Lane,
+    folder: Path,
+    ref_dir: Path,
+    repeats: int,
+    timeout: float,
+) -> tuple[dict, bool]:
+    """Evaluate one lane and return (verdict_dict, folder_existed)."""
+    min_gain = pack.check_final.min_gain
+    folder_fd = _open_dir_no_follow(folder)
+    if folder_fd is None:
+        return _make_verdict("no_work", "no results folder", min_gain), False
+
+    try:
+        has_work, no_work_reason = _has_recorded_work(folder_fd)
+        if not has_work:
+            return _make_verdict("no_work", no_work_reason, min_gain), True
+        patch_bytes = _read_regular_no_follow("final.patch", dir_fd=folder_fd)
+    finally:
+        os.close(folder_fd)
+
+    if patch_bytes is None:
+        return _make_verdict("fail", "final.patch missing or unreadable", min_gain), True
+    if not patch_bytes.strip():
+        return _make_verdict("fail", "final.patch is empty", min_gain), True
+
+    bundle = ref_dir / "repo.bundle"
+    base_file = ref_dir / "pack" / "BASE"
+    if not bundle.is_file() or not base_file.is_file():
+        return _make_verdict("error", "reference bundle or pack/BASE missing", min_gain), True
+    base_sha = base_file.read_text(encoding="utf-8").strip()
+    if not base_sha:
+        return _make_verdict("error", "reference pack/BASE is empty", min_gain), True
+
+    with tempfile.TemporaryDirectory(prefix=f"verdict-{lane.name}-") as tmp:
+        tmp_path = Path(tmp)
+        base_repo = tmp_path / "base"
+        prep_err = _prepare_baseline(bundle, base_sha, base_repo)
+        if prep_err is not None:
+            return _make_verdict("error", prep_err, min_gain), True
+
+        cand_repo = tmp_path / "cand"
+        shutil.copytree(base_repo, cand_repo, symlinks=True)
+
+        patch_file = tmp_path / "final.patch"
+        patch_file.write_bytes(patch_bytes)
+        apply_proc = _git(["apply", "--binary", str(patch_file)], cwd=cand_repo)
+        if apply_proc.returncode != 0:
+            err = apply_proc.stderr.decode("utf-8", errors="replace").strip()
+            return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain), True
+
+        add_proc = _git(["add", "-A"], cwd=cand_repo)
+        if add_proc.returncode != 0:
+            return _make_verdict("error", "failed to inspect changed paths", min_gain), True
+        diff_proc = _git(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD"], cwd=cand_repo)
+        if diff_proc.returncode != 0:
+            return _make_verdict("error", "failed to diff changed paths", min_gain), True
+        _git(["reset", "-q"], cwd=cand_repo)
+
+        raw_paths = [p for p in diff_proc.stdout.split(b"\x00") if p]
+        changed = sorted({p.decode("utf-8", errors="replace") for p in raw_paths})
+
+        protected_hits = [p for p in changed if pack.is_repo_protected(p)]
+        if protected_hits:
+            return _make_verdict(
+                "fail",
+                f"changed protected path(s): {', '.join(protected_hits)}",
+                min_gain,
+                changed=changed,
+            ), True
+
+        if pack.check_dev is not None:
+            dev_copy = tmp_path / "dev-copy"
+            shutil.copytree(cand_repo, dev_copy, symlinks=True)
+            try:
+                rc, _, stderr, timed_out = _run_sandboxed(
+                    pack.check_dev.command,
+                    dev_copy,
+                    timeout=timeout,
+                    hidden_dir=None,
+                )
+            except SandboxUnavailableError as err:
+                return _make_verdict("error", str(err), min_gain, changed=changed), True
+            finally:
+                shutil.rmtree(dev_copy, ignore_errors=True)
+
+            if timed_out:
+                return _make_verdict(
+                    "fail",
+                    f"dev check timed out after {timeout}s",
+                    min_gain,
+                    changed=changed,
+                ), True
+            if rc != 0:
+                detail = stderr.strip().splitlines()[-1] if stderr.strip() else f"exit {rc}"
+                return _make_verdict(
+                    "fail",
+                    f"dev check failed ({detail})",
+                    min_gain,
+                    changed=changed,
+                ), True
+
+        base_scores: list[float] = []
+        cand_scores: list[float] = []
+        for idx in range(repeats):
+            try:
+                b_val, b_err = _run_final_once(pack, base_repo, tmp_path, f"base-{idx}", timeout)
+            except SandboxUnavailableError as err:
+                return _make_verdict("error", str(err), min_gain, changed=changed), True
+            if b_val is None:
+                return _make_verdict("error", f"baseline {b_err}", min_gain, changed=changed), True
+            base_scores.append(b_val)
+
+            try:
+                c_val, c_err = _run_final_once(pack, cand_repo, tmp_path, f"cand-{idx}", timeout)
+            except SandboxUnavailableError as err:
+                return _make_verdict("error", str(err), min_gain, changed=changed), True
+            if c_val is None:
+                return _make_verdict("fail", f"candidate {c_err}", min_gain, changed=changed), True
+            cand_scores.append(c_val)
+
+    base_med = float(statistics.median(base_scores))
+    cand_med = float(statistics.median(cand_scores))
+    if base_med <= 0:
+        return _make_verdict(
+            "error",
+            f"baseline metric <= 0 ({base_med})",
+            min_gain,
+            baseline=base_med,
+            candidate=cand_med,
+            gain=None,
+            changed=changed,
+        ), True
+
+    if pack.check_final.direction == "down":
+        gain = (base_med - cand_med) / base_med
+    else:
+        gain = (cand_med - base_med) / base_med
+
+    if min_gain is None:
+        passed = gain > 0
+        bar_desc = "> 0"
+    else:
+        passed = gain >= min_gain
+        bar_desc = f">= {min_gain}"
+
+    verdict_str = "pass" if passed else "fail"
+    reason = f"gain {gain:.4f} ({bar_desc}; base {base_med}, cand {cand_med})"
+    return _make_verdict(
+        verdict_str,
+        reason,
+        min_gain,
+        baseline=base_med,
+        candidate=cand_med,
+        gain=gain,
+        changed=changed,
+    ), True
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Grade task pack lane patches against the hidden final check.")
+    parser.add_argument("pack_dir", metavar="PACK_DIR", type=Path, help="Path to the task pack directory")
+    parser.add_argument("--results-root", type=Path, default=JOB, help="Directory holding results-<lane> folders")
+    parser.add_argument("--ref", type=Path, default=JOB / "ref", help="Directory holding repo.bundle and pack/BASE")
+    parser.add_argument("--repeats", type=int, default=3, help="Number of alternating baseline/candidate runs")
+    parser.add_argument("--timeout", type=float, default=600, help="Timeout in seconds per command")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.repeats < 1:
+        parser.error("--repeats must be >= 1")
+    if args.timeout <= 0:
+        parser.error("--timeout must be > 0")
+
+    try:
+        pack = taskpack.load(args.pack_dir)
+    except taskpack.TaskPackError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+
+    outcomes: list[tuple[taskpack.Lane, Path, dict, bool]] = []
+    for lane in pack.lanes:
+        folder = args.results_root / f"results-{lane.name}"
+        result, folder_existed = _evaluate_lane(
+            pack,
+            lane,
+            folder,
+            args.ref,
+            args.repeats,
+            args.timeout,
+        )
+        outcomes.append((lane, folder, result, folder_existed))
+
+    any_folder = any(existed for _, _, _, existed in outcomes)
+    for idx, (lane, folder, result, existed) in enumerate(outcomes):
+        if existed:
+            _write_verdict_file(folder, result)
+        elif idx == 0 and not any_folder and not folder.is_symlink():
+            folder.mkdir(parents=True, exist_ok=True)
+            _write_verdict_file(folder, result)
+        print(f"{lane.name}: {result['verdict']} - {result['reason']}")
+
+    verdicts = [result["verdict"] for _, _, result, _ in outcomes]
+    if any(v == "pass" for v in verdicts):
+        return 0
+    if any(v in ("no_work", "error") for v in verdicts):
+        return 2
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

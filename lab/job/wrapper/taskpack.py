@@ -7,6 +7,7 @@ with host-only final checks that are never mounted into the agent sandbox.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ class FinalCheck:
     command: str
     metric: str
     direction: str
+    # None means open research work: any improvement passes.
+    min_gain: float | None = None
 
 
 @dataclass(frozen=True)
@@ -210,7 +213,7 @@ def _parse_check(raw: object) -> tuple[FinalCheck, DevCheck | None]:
     raw_final = raw.get("final")
     if not isinstance(raw_final, dict):
         raise TaskPackError("check.final is required and must be an object")
-    extra_final = set(raw_final) - {"command", "metric", "direction"}
+    extra_final = set(raw_final) - {"command", "metric", "direction", "min_gain"}
     if extra_final:
         raise TaskPackError(f"check.final has unknown field(s): {', '.join(sorted(extra_final))}")
     cmd = raw_final.get("command")
@@ -222,7 +225,19 @@ def _parse_check(raw: object) -> tuple[FinalCheck, DevCheck | None]:
         raise TaskPackError("check.final.metric must be a non-empty string")
     if direction not in ("up", "down"):
         raise TaskPackError("check.final.direction must be 'up' or 'down'")
-    final_check = FinalCheck(command=cmd, metric=metric, direction=direction)
+    min_gain: float | None = None
+    if "min_gain" in raw_final:
+        raw_min_gain = raw_final["min_gain"]
+        # Reject bool explicitly because bool is a subclass of int in Python.
+        if (
+            isinstance(raw_min_gain, bool)
+            or not isinstance(raw_min_gain, (int, float))
+            or not math.isfinite(raw_min_gain)
+            or raw_min_gain < 0
+        ):
+            raise TaskPackError("check.final.min_gain must be a finite number >= 0")
+        min_gain = float(raw_min_gain)
+    final_check = FinalCheck(command=cmd, metric=metric, direction=direction, min_gain=min_gain)
 
     dev_check: DevCheck | None = None
     if "dev" in raw:
