@@ -68,3 +68,10 @@ def test_a_run_id_that_could_be_a_path_is_refused(tmp_path, run_id):
         start(store, run_id, pack(tmp_path), config())
     with pytest.raises(KeyError):
         store.get(run_id)
+
+
+def test_an_existing_run_is_returned_before_anything_is_checked(tmp_path):
+    store, p, times = MemoryStore(), pack(tmp_path), []
+    store.create("a/b", {"t": 1}, {})
+    run, created = start(store, "a/b", p, config(), clock=lambda: times.append(1) or 0.0)
+    assert not created and run["task"] == {"t": 1} and not times
