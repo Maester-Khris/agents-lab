@@ -217,3 +217,14 @@ def test_two_dev_checks_per_lane_also_after_a_restart(tmp_path):
             again(b"c")
     assert len([e for e in store.events("r") if e["node"] == "verifier-dev"]) == 1
     assert make_dev_check(store, "r", "beta#1", verifier)(b"c")["remaining"] == 1
+
+
+def test_no_workspace_is_built_for_a_stale_owner(tmp_path):
+    run = Run(tmp_path, Lanes(alpha=[OK], beta=[]))
+    run.store.take_over("r")
+    run.store.set_status("r", "running", fence=1)
+    built = []
+    with pytest.raises(StaleWriter):
+        asyncio.run(run_step(run.store, "r", 0, run.config, verifier=run.verifier, run_lane=run.lanes,
+                             clock=run.clock, workspace_factory=lambda *a: built.append(a)))
+    assert not built

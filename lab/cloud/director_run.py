@@ -95,6 +95,26 @@ async def run_step(
     lane_id = f"{name}#1"
     lane_root = config.work_root.resolve() / run_id / name
     admit = gate(clock)
+    try:
+        store.begin(
+            run_id,
+            DIRECTOR,
+            step,
+            "launch",
+            {"lane_id": lane_id, "lane_name": name, "attempt": 1},
+            fence=fence,
+            admit=admit,
+        )
+    except CapTripped:
+        return grade_run(store, run_id, verifier, fence=fence, capped=True)
+    except Conflict:
+        current = store.get(run_id)["status"]
+        if current in FINAL:
+            return current
+        store.set_status(run_id, "error", fence=fence)
+        return "error"
+
+    # Built only now: a caller that lost the run is refused by begin before anything touches the lane's folder.
     spec = LaneSpec(
         run_id=run_id,
         lane_name=name,
@@ -114,25 +134,6 @@ async def run_step(
         dev_check=make_dev_check(store, run_id, lane_id, verifier),
         complete=config.complete,
     )
-
-    try:
-        store.begin(
-            run_id,
-            DIRECTOR,
-            step,
-            "launch",
-            {"lane_id": lane_id, "lane_name": name, "attempt": 1},
-            fence=fence,
-            admit=admit,
-        )
-    except CapTripped:
-        return grade_run(store, run_id, verifier, fence=fence, capped=True)
-    except Conflict:
-        current = store.get(run_id)["status"]
-        if current in FINAL:
-            return current
-        store.set_status(run_id, "error", fence=fence)
-        return "error"
 
     result = await run_lane(spec)
     if result.outcome == "stale":
