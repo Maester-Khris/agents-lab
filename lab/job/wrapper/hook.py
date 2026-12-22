@@ -158,7 +158,7 @@ def _resolved_target(path, cwd):
 
 
 def _has_unsafe_shell_syntax(command):
-    if any(bad in command for bad in ("\n", "\r", "`", "$(", "<(", ">(")):
+    if any(bad in command for bad in ("\n", "\r", "`", "$(", "$'", "<(", ">(")):
         return True
     in_single = in_double = escaped = False
     for ch in command:

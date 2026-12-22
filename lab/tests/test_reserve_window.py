@@ -47,6 +47,7 @@ def test_the_ledger_tool_is_allowed(command):
     "ls", "cat results.jsonl", "python3 bench.py",
     LEDGER + " && python3 bench.py", LEDGER + "; ls", LEDGER + " | tee x", LEDGER + " > x", LEDGER + " & ls",
     LEDGER + "\nls", LEDGER + ' --result "$(ls)"', LEDGER + ' --result "`ls`"', LEDGER + " <(ls)",
+    LEDGER + " --result $'\\'' ; ls #'",  # bash ends this string where a plain quote tracker does not
     f"python3 {ROOT}/pod/ledger.py set --file {ROOT}/progress.md --id x",
     f"python3 {ROOT}/pod/ledger.py set --file {ROOT}/ledger.jsonl --file /tmp/x --id x",
     f"python3 {ROOT}/pod/ledger.py set --file {ROOT}/ledger.jsonl --fil=/tmp/x --id x",
