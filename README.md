@@ -20,14 +20,17 @@ The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the
 - `lab/job/wrapper/` task pack loader, hook, preflight, report gate, spec generator
 - `lab/job/pod/` rules and tools inside the pod
 - `lab/job/k8s/` cluster manifests, namespaced from the pack
+- `lab/cloud/` first pieces of the cloud layer, local for now: run record and event log (in memory), caps and admission gate, MCP server for the researcher's tools
 - `lab/tests/` test suite
 
 ## Tests
 
     cd lab && python3 -m pytest -q tests
 
+The MCP server and its test need `lab/cloud/requirements.txt`; without it that test is skipped.
+
 Some tests read an optional, untracked word list (`lab/tests/banned-words.local.json`) and skip without it.
 
 ## Status
 
-The lab is tested, and the first example task pack is in (`examples/llm-chat-blocking`, an LLM chat service with a blocking-IO problem). Planned: a cloud director on Cloud Run with Terraform.
+The lab is tested, and the first example task pack is in (`examples/llm-chat-blocking`, an LLM chat service with a blocking-IO problem). The pieces in `lab/cloud/` are tested on their own; no agent uses them yet. PLANNED: the researcher agent, the separate verifier, and a cloud director deployed on Cloud Run with Terraform.
