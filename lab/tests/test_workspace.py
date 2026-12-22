@@ -202,3 +202,13 @@ def test_sandboxed_commands_get_no_input_and_bounded_output(brief_dir, tmp_path)
     code, out, _, _ = verdict._run_sandboxed("head -c 3000000 /dev/zero; echo END", w.repo, timeout=60)
     assert code == 0 and len(out) == verdict.OUTPUT_TAIL and out.endswith("END\n")
     assert w.run("head -c 2000000000 /dev/zero > big")["exit_code"] != 0  # one file cannot fill the disk
+
+
+def test_odd_paths_and_names_are_refused_or_handled(ws):
+    ws.run("mkdir .git && echo x > .git/x && ln -s .git/x alias && ln -s loop loop && touch %s" % ws.base)
+    for path in ("alias", "loop", "a\0b"):
+        with pytest.raises(WorkspaceError):
+            ws.read(path)
+        with pytest.raises(WorkspaceError):
+            ws.write(path, "x")
+    assert ws.base in ws.submit()["files"]  # a file named like the base commit is still just a file
