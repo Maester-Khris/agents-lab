@@ -196,3 +196,39 @@ def test_resume_from_every_step(tmp_path):
                 assert e["lost_micro_usd"] == e["attempt_micro_usd"], where
             shutil.rmtree(tmp_path / f"{step}-{point}")
 
+
+
+def test_losing_the_run_after_a_submit_reports_no_patch(tmp_path):
+    spec = make_spec(tmp_path)
+    model = FakeModel(["p", CLONE, write(), SUBMIT, "never recorded"])
+
+    async def complete(*args):
+        if len(model.calls) == 4:
+            spec.store.take_over("r1")
+        return await model(*args)
+
+    result = run(run_lane(dataclasses.replace(spec, complete=complete)))
+    assert result.outcome == "stale"
+    assert (result.patch_path, result.patch_sha256, result.patch_bytes) == (None, None, 0)
+
+
+def test_a_run_that_goes_final_midway_is_left_alone(tmp_path):
+    spec = make_spec(tmp_path)
+    model = FakeModel(["p", CLONE])
+
+    async def complete(*args):
+        reply = await model(*args)
+        if len(model.calls) == 2:
+            spec.store.set_status("r1", "failed")
+        return reply
+
+    result = run(run_lane(dataclasses.replace(spec, complete=complete)))
+    assert (result.outcome, result.error) == ("infra_error", "run is already final")
+
+
+def test_a_bad_checkpoint_on_resume_is_an_infra_error(tmp_path):
+    spec = make_spec(tmp_path)
+    go(spec, ["p", CLONE, write(), "done", "ok", "r"])
+    (spec.lane_root / "checkpoints" / "step-6.patch").unlink()
+    result = go(spec, [])
+    assert result.outcome == "infra_error" and "checkpoint" in result.error

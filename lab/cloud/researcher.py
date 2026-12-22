@@ -1,13 +1,21 @@
 """The researcher's LangGraph state machine: plan, act, submit, self-check, and report."""
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Callable
+from pathlib import Path
 from typing import TypedDict
 
+from langgraph.errors import NodeCancelledError
 from langgraph.graph import END, START, StateGraph
 
-from contract import LaneResult, LaneSpec
-from researcher_calls import logged_model_call
+import gate
+import runlog
+from contract import LaneResult, LaneSpec, lane_node
+from researcher_calls import ModelCallError, logged_model_call
+from researcher_common import InfraFailure
+from researcher_restore import ResumeFailed, restore_workspace
 from researcher_tools import SubmitInfo, logged_tool_call, open_mcp_tools
 
 _SYSTEM_PROMPT = (
@@ -111,11 +119,14 @@ async def _model_step(
     *,
     extra_user: str | None = None,
     ignore_tools: bool = False,
+    on_step: Callable[[int], None] | None = None,
 ) -> tuple[dict, dict]:
     messages = list(state["messages"])
     if extra_user is not None:
         messages.append({"role": "user", "content": extra_user})
     step = state["step"]
+    if on_step is not None:
+        on_step(step)
     reply = await logged_model_call(spec, step, phase, messages, schemas)
     tokens = _token_count(reply, messages, schemas, spec.model.max_output_tokens)
     calls = [] if ignore_tools else (reply.get("tool_calls") or [])
@@ -151,13 +162,15 @@ def _dev_check_line(last_submit: SubmitInfo | None, dev_checks: dict[str, str]) 
     return "dev_check: not run on this patch"
 
 
-def build_graph(spec: LaneSpec, client, schemas: list):
+def build_graph(
+    spec: LaneSpec, client, schemas: list, *, on_step: Callable[[int], None] | None = None
+):
     """Build the uncheckpointed researcher StateGraph; the run log provides replay."""
 
     async def plan(state: GraphState) -> dict:
         if limited := _limit_route(state, spec):
             return limited
-        _, update = await _model_step(state, spec, schemas, "plan", ignore_tools=True)
+        _, update = await _model_step(state, spec, schemas, "plan", ignore_tools=True, on_step=on_step)
         return {**update, "route": "act"}
 
     async def act(state: GraphState) -> dict:
@@ -165,7 +178,7 @@ def build_graph(spec: LaneSpec, client, schemas: list):
             return limited
         # Avoid ending the request with an assistant message on the transition from plan.
         extra = _ACT_PROMPT if state["messages"][-1]["role"] == "assistant" else None
-        _, update = await _model_step(state, spec, schemas, "act", extra_user=extra)
+        _, update = await _model_step(state, spec, schemas, "act", extra_user=extra, on_step=on_step)
         if update["pending_calls"]:
             return {**update, "route": "run_tools"}
         return {**update, "after_submit": "self_check", "route": "submit"}
@@ -177,6 +190,8 @@ def build_graph(spec: LaneSpec, client, schemas: list):
         dev_checks = dict(state["dev_checks"])
         prev_submit_ok = False
         for call in state["pending_calls"]:
+            if on_step is not None:
+                on_step(step)
             resp, last_submit = await logged_tool_call(
                 spec, client, step, call["name"], call["args"], last_submit
             )
@@ -202,6 +217,8 @@ def build_graph(spec: LaneSpec, client, schemas: list):
         }
 
     async def submit(state: GraphState) -> dict:
+        if on_step is not None:
+            on_step(state["step"])
         resp, last_submit = await logged_tool_call(
             spec, client, state["step"], "submit", {}, state["last_submit"]
         )
@@ -222,7 +239,7 @@ def build_graph(spec: LaneSpec, client, schemas: list):
         if limited := _limit_route(state, spec):
             return limited
         prompt = _SELF_CHECK_PROMPT if spec.dev_command is not None else _SELF_CHECK_NO_DEV_PROMPT
-        _, update = await _model_step(state, spec, schemas, "self_check", extra_user=prompt)
+        _, update = await _model_step(state, spec, schemas, "self_check", extra_user=prompt, on_step=on_step)
         if update["pending_calls"]:
             return {**update, "route": "run_tools"}
         return {**update, "route": "report"}
@@ -231,7 +248,7 @@ def build_graph(spec: LaneSpec, client, schemas: list):
         if limited := _limit_route(state, spec, is_report=True):
             return limited
         reply, update = await _model_step(
-            state, spec, schemas, "report", extra_user=_REPORT_PROMPT, ignore_tools=True
+            state, spec, schemas, "report", extra_user=_REPORT_PROMPT, ignore_tools=True, on_step=on_step
         )
         return {**update, "summary_text": reply.get("content") or "", "route": END}
 
@@ -262,49 +279,147 @@ def build_graph(spec: LaneSpec, client, schemas: list):
     return builder.compile()
 
 
-async def run_lane(spec: LaneSpec) -> LaneResult:
-    """Run one researcher lane to completion (or resume it from the run log)."""
-    if spec.max_model_calls < 2:
+def _resolve_patch(spec: LaneSpec) -> tuple[str | None, str | None, int, bool]:
+    """Return (patch_path, patch_sha256, patch_bytes, bad_file) from the run log."""
+    node = lane_node(spec.lane_id)
+    last_submit_event = None
+    for event in spec.store.events(spec.run_id):
+        if (
+            event["node"] == node
+            and event["kind"] == "tool"
+            and event["state"] == "done"
+            and event["response"].get("tool") == "submit"
+            and event["response"].get("ok")
+            and (last_submit_event is None or event["step"] > last_submit_event["step"])
+        ):
+            last_submit_event = event
+    if last_submit_event is None:
+        return None, None, 0, False
+
+    step = last_submit_event["step"]
+    sha256 = last_submit_event["response"]["workspace_sha"]
+    path = Path(spec.lane_root).resolve() / "checkpoints" / f"step-{step}.patch"
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return str(path), sha256, 0, True
+    if hashlib.sha256(data).hexdigest() != sha256:
+        return str(path), sha256, 0, True
+    return str(path), sha256, len(data), False
+
+
+def _make_result(
+    spec: LaneSpec,
+    *,
+    outcome: str,
+    summary: str = "",
+    error: str | None = None,
+    cap: str | None = None,
+) -> LaneResult:
+    if outcome == "stale":
         return LaneResult(
             lane_id=spec.lane_id,
             lane_name=spec.lane_name,
-            outcome="failed",
+            outcome="stale",
             patch_path=None,
             patch_sha256=None,
             patch_bytes=0,
             summary="",
-            error="max_model_calls must be at least 2",
+            error=None,
             cap=None,
         )
-
-    async with open_mcp_tools(spec.workspace, dev_check=spec.dev_command is not None) as (client, schemas):
-        graph = build_graph(spec, client, schemas)
-        initial: GraphState = {
-            "messages": _initial_messages(spec),
-            "step": 0,
-            "model_calls": 0,
-            "tokens_used": 0,
-            "pending_calls": [],
-            "last_submit": None,
-            "prev_submit_ok": False,
-            "dev_checks": {},
-            "after_submit": "self_check",
-            "route": "plan",
-            "summary_text": "",
-            "cap": None,
-        }
-        final = await graph.ainvoke(initial, config={"recursion_limit": 4 * spec.max_model_calls + 10})
-
-    last_submit: SubmitInfo | None = final["last_submit"]
-    status_line = _dev_check_line(last_submit, final["dev_checks"])
+    patch_path, patch_sha256, patch_bytes, bad_file = _resolve_patch(spec)
+    if bad_file:
+        outcome = "infra_error"
+        cap = None
+        if error is None:
+            error = "checkpoint missing or changed"
     return LaneResult(
         lane_id=spec.lane_id,
         lane_name=spec.lane_name,
+        outcome=outcome,
+        patch_path=patch_path,
+        patch_sha256=patch_sha256,
+        patch_bytes=patch_bytes,
+        summary=summary if outcome == "completed" else "",
+        error=error,
+        cap=cap,
+    )
+
+
+def _map_exception(spec: LaneSpec, err: Exception, conflict_step: int) -> LaneResult:
+    if isinstance(err, gate.CapTripped):
+        return _make_result(spec, outcome="out_of_budget", cap=err.cap)
+    if isinstance(err, runlog.StaleWriter):
+        return _make_result(spec, outcome="stale")
+    if isinstance(err, InfraFailure):
+        return _make_result(spec, outcome="infra_error", error=str(err))
+    if isinstance(err, ModelCallError):
+        return _make_result(spec, outcome="failed", error=str(err))
+    if isinstance(err, ResumeFailed):
+        return _make_result(spec, outcome="failed", error="ResumeFailed")
+    if isinstance(err, runlog.Conflict):
+        status = spec.store.get(spec.run_id)["status"]
+        if status in runlog.FINAL:
+            return _make_result(spec, outcome="infra_error", error="run is already final")
+        return _make_result(
+            spec,
+            outcome="infra_error",
+            error=f"replay diverged at {lane_node(spec.lane_id)}/{conflict_step}",
+        )
+    return _make_result(spec, outcome="infra_error", error=type(err).__name__)
+
+
+async def run_lane(spec: LaneSpec) -> LaneResult:
+    """Run one researcher lane to completion (or resume it from the run log)."""
+    run = spec.store.get(spec.run_id)
+    if run["fence"] != spec.fence:
+        return _make_result(spec, outcome="stale")
+    if run["status"] in runlog.FINAL:
+        return _make_result(spec, outcome="infra_error", error="run is already final")
+    if spec.max_model_calls < 2:
+        return _make_result(spec, outcome="failed", error="max_model_calls must be at least 2")
+
+    active_step = 0
+
+    def _on_step(step: int) -> None:
+        nonlocal active_step
+        active_step = step
+
+    try:
+        restore_workspace(spec)
+        async with open_mcp_tools(spec.workspace, dev_check=spec.dev_command is not None) as (client, schemas):
+            try:
+                graph = build_graph(spec, client, schemas, on_step=_on_step)
+                initial: GraphState = {
+                    "messages": _initial_messages(spec),
+                    "step": 0,
+                    "model_calls": 0,
+                    "tokens_used": 0,
+                    "pending_calls": [],
+                    "last_submit": None,
+                    "prev_submit_ok": False,
+                    "dev_checks": {},
+                    "after_submit": "self_check",
+                    "route": "plan",
+                    "summary_text": "",
+                    "cap": None,
+                }
+                final = await graph.ainvoke(initial, config={"recursion_limit": 4 * spec.max_model_calls + 10})
+            except NodeCancelledError:
+                raise
+            except Exception as err:
+                return _map_exception(spec, err, active_step)
+    except NodeCancelledError:
+        raise
+    except Exception as err:
+        return _map_exception(spec, err, active_step)
+
+    last_submit: SubmitInfo | None = final["last_submit"]
+    status_line = _dev_check_line(last_submit, final["dev_checks"])
+    return _make_result(
+        spec,
         outcome="completed",
-        patch_path=last_submit.path if last_submit is not None else None,
-        patch_sha256=last_submit.sha256 if last_submit is not None else None,
-        patch_bytes=last_submit.bytes if last_submit is not None else 0,
         summary=f"{status_line}\n{final['summary_text']}",
-        error=None,
         cap=final["cap"],
     )
