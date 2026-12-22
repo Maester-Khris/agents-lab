@@ -187,11 +187,17 @@ def _run_sandboxed(
 
     # No input: the caller's stdin may be a protocol channel. Output goes through pipes, so the run cannot go back and
     # change what was already printed, and only the end of each stream is kept in memory.
+    # bwrap reports on its own descriptor, closed to the command: an "exit-code" record means the command really ran.
+    status_read, status_write = os.pipe()
+    cmd[1:1] = ["--json-status-fd", str(status_write)]
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                start_new_session=True)
+                                pass_fds=(status_write,), start_new_session=True)
     except OSError as err:
+        os.close(status_read)
         raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
+    finally:
+        os.close(status_write)
 
     tails = [bytearray(), bytearray()]
     readers = [threading.Thread(target=_drain, args=pair, daemon=True)
@@ -212,10 +218,14 @@ def _run_sandboxed(
         reader.join(timeout=10)
     stdout, stderr = (bytes(tail).decode("utf-8", errors="replace") for tail in tails)
 
+    os.set_blocking(status_read, False)
+    with os.fdopen(status_read, "rb") as status_file:
+        status = status_file.read() or b""
+
     if timed_out:
         return -1, stdout, stderr, True
-    if proc.returncode != 0 and not stdout and stderr.lstrip().startswith("bwrap:"):
-        raise SandboxUnavailableError(stderr.strip())
+    if b'"exit-code"' not in status:
+        raise SandboxUnavailableError(stderr.strip() or f"the sandbox did not run the command (exit {proc.returncode})")
     return proc.returncode, stdout, stderr, False
 
 
