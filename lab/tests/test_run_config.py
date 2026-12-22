@@ -20,6 +20,7 @@ def make_copy(tmp_path, **override):
     (root / "host").mkdir(parents=True)
     (root / "job/pod").mkdir(parents=True)
     shutil.copy2(LAB / "host/run_config.py", root / "host/run_config.py")
+    shutil.copy2(LAB / "host/brief.py", root / "host/brief.py")
     shutil.copy2(LAB / "job/run.json", root / "job/run.json")
     (root / "job/wrapper").mkdir(parents=True)
     shutil.copy2(LAB / "job/wrapper/taskpack.py", root / "job/wrapper/taskpack.py")
@@ -82,21 +83,39 @@ def test_a_model_override_for_an_unknown_lane_fails_when_a_pack_is_given(tmp_pat
     assert out.returncode == 1 and "gamma" in out.stdout + out.stderr
 
 
-def test_stage_copies_the_pack_but_never_the_hidden_folder(tmp_path):
+def test_stage_hands_researchers_an_allowlist_of_the_pack(tmp_path):
+    from helpers import git, make_repo
     root = make_copy(tmp_path)
     pack = make_pack(tmp_path / "pack")
-    from helpers import make_repo
+    spec = json.loads((pack / "task.json").read_text())
+    spec["check"]["final"] = {"command": "python hidden/bench.py", "metric": "p95_ms", "direction": "down",
+                              "min_gain": 0.4321}
+    del spec["goal"]
+    spec["goal_file"] = "GOAL.md"
+    (pack / "task.json").write_text(json.dumps(spec))
+    (pack / "GOAL.md").write_text("Make the demo service faster.")
+    (pack / "README.md").write_text("grade with python hidden/bench.py, bar 0.4321")
     make_repo(pack / "repo")
     (root / "job/ref").mkdir()
+
     out = run_config(root, "stage", str(pack))
     assert out.returncode == 0, out.stdout + out.stderr
     staged = root / "job/ref/pack"
-    assert (staged / "task.json").is_file() and (staged / "context.md").is_file()
-    assert not (staged / "hidden").exists()
-    assert "HIDDEN FINAL CHECK" not in "".join(p.read_text(errors="replace") for p in staged.rglob("*") if p.is_file())
-    (pack / "context.md").unlink()
+    assert sorted(p.name for p in staged.iterdir()) == ["BASE", "GOAL.md", "task.json"]
+    final = json.loads((staged / "task.json").read_text())["check"]["final"]
+    assert final == {"command": "withheld", "metric": "p95_ms", "direction": "down"}
+
+    # nothing the pod mounts, repo history included, names the grading side
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(root / "job/ref/repo.bundle"), str(clone)], check=True)
+    seen = [git(clone, "log", "--all", "-p")]
+    seen += [p.read_text(errors="replace") for p in (root / "job").rglob("*") if p.is_file() and p.suffix != ".bundle"]
+    for secret in ("hidden/bench.py", "0.4321", "HIDDEN FINAL CHECK"):
+        assert not any(secret in text for text in seen), secret
+
+    (staged / "stale").write_text("x")
     assert run_config(root, "stage", str(pack)).returncode == 0, "restaging must replace the earlier copy"
-    assert not (staged / "context.md").exists()
+    assert not (staged / "stale").exists()
 
 
 def test_no_application_specific_words_remain():
