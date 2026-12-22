@@ -46,7 +46,7 @@ def build(workspace: Workspace) -> MCPServer:
 
     @server.tool()
     def submit() -> dict:
-        """Save every change since the start as the patch to be graded."""
+        """Save every change since the start as the patch to be graded. Files git ignores are listed, not included."""
         with _told_to_the_model():
             return workspace.submit()
 

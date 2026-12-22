@@ -30,6 +30,9 @@ if _WRAPPER_DIR not in sys.path:
 import taskpack  # noqa: E402
 
 BWRAP = "bwrap"
+# Bounds on untrusted runs: how much of each output stream is kept, and the largest file a run may write.
+OUTPUT_TAIL = 1_000_000
+FILE_LIMIT = 256 * 1024 * 1024
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -136,7 +139,7 @@ def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
     if cwd is not None:
         cmd.extend(["-C", str(cwd)])
     cmd.extend(args)
-    return subprocess.run(cmd, env=env, capture_output=True)
+    return subprocess.run(cmd, env=env, capture_output=True, stdin=subprocess.DEVNULL)
 
 
 def _run_sandboxed(
@@ -177,36 +180,42 @@ def _run_sandboxed(
         "--chdir", chdir,
         "--setenv", "HOME", "/tmp",
         "--setenv", "PATH", "/tmp/bin:/usr/bin:/bin",
+        "/usr/bin/prlimit", f"--fsize={FILE_LIMIT}", "--",
         "/bin/sh", "-c", command,
     ])
 
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",  # candidate output may not be UTF-8
-            start_new_session=True,
-        )
-    except OSError as err:
-        raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
-
-    timed_out = False
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
+    # Output goes to files, not pipes held in memory, and only the end is read. No input: the caller's stdin may be
+    # a protocol channel.
+    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        stdout, stderr = proc.communicate()
-        return -1, stdout or "", stderr or "", True
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file,
+                                    start_new_session=True)
+        except OSError as err:
+            raise SandboxUnavailableError(f"cannot start sandbox ({BWRAP}): {err}") from err
 
-    if proc.returncode != 0 and not stdout and (stderr or "").lstrip().startswith("bwrap:"):
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        stdout, stderr = _tail(out_file), _tail(err_file)
+
+    if timed_out:
+        return -1, stdout, stderr, True
+    if proc.returncode != 0 and not stdout and stderr.lstrip().startswith("bwrap:"):
         raise SandboxUnavailableError(stderr.strip())
-    return proc.returncode, stdout or "", stderr or "", timed_out
+    return proc.returncode, stdout, stderr, False
+
+
+def _tail(stream) -> str:
+    """The last OUTPUT_TAIL bytes written to a file, as text even when they are not UTF-8."""
+    stream.seek(max(0, stream.seek(0, os.SEEK_END) - OUTPUT_TAIL))
+    return stream.read().decode("utf-8", errors="replace")
 
 
 def _parse_metric_output(stdout: str, metric: str) -> float | None:

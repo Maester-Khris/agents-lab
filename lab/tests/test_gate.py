@@ -41,9 +41,9 @@ def test_actual_cost_replaces_the_reserve():
 def test_count_caps_trip(cap, kind):
     store, admit, _ = setup(**{cap: 2})
     for step in range(2):
-        spend(store, admit, step, kind, reserve=0)
+        spend(store, admit, step, kind, reserve=int(kind == "model"))
     with pytest.raises(CapTripped) as trip:
-        spend(store, admit, 2, kind, reserve=0)
+        spend(store, admit, 2, kind, reserve=int(kind == "model"))
     assert trip.value.cap == cap and len(store.events("r")) == 2
 
 

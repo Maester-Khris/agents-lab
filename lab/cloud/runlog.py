@@ -57,7 +57,7 @@ class MemoryStore:
                 "run_id": run_id, "task": task_copy, "caps": caps_copy,
                 "status": "created", "fence": 0, "created_at": self._clock(),
             }
-            self._runs[run_id] = {"run": run, "events": [], "by_key": {}, "lost": [], "last_res": []}
+            self._runs[run_id] = {"run": run, "events": [], "by_key": {}}
             return _jcopy(run), True
 
     def get(self, run_id):
@@ -71,6 +71,8 @@ class MemoryStore:
             run = self._runs[run_id]["run"]
             if fence != run["fence"]:
                 raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
+            if run["status"] == status:
+                return
             if run["status"] in FINAL:
                 raise Conflict(f"final status {run['status']!r} cannot change")
             run["status"] = status
@@ -106,17 +108,15 @@ class MemoryStore:
                 event = {
                     "seq": len(entry["events"]), "node": key[0], "step": key[1], "kind": kind,
                     "request_hash": req_hash, "state": "started", "attempts": 1,
-                    "reserved_micro_usd": reserve, "cost_micro_usd": 0, "response": None,
+                    "reserved_micro_usd": reserve, "attempt_micro_usd": reserve, "lost_micro_usd": 0,
+                    "cost_micro_usd": 0, "response": None,
                     "started_at": self._clock(), "finished_at": None,
                 }
                 entry["events"].append(event)
                 entry["by_key"][key] = event
-                entry["lost"].append(0)
-                entry["last_res"].append(reserve)
                 return _jcopy(event)
-            seq = existing["seq"]
-            entry["lost"][seq] += entry["last_res"][seq]
-            entry["last_res"][seq] = reserve
+            existing["lost_micro_usd"] += existing["attempt_micro_usd"]
+            existing["attempt_micro_usd"] = reserve
             existing["attempts"] += 1
             existing["reserved_micro_usd"] += reserve
             return _jcopy(existing)
@@ -128,7 +128,7 @@ class MemoryStore:
             run = entry["run"]
             if fence != run["fence"]:
                 raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
-            event = entry["by_key"][(node, step)]
+            event = entry["by_key"][(_jcopy(node), _jcopy(step))]
             if event["state"] == "done":
                 raise Conflict(f"event {(node, step)!r} already done")
             event["state"] = "done"
@@ -147,14 +147,14 @@ class MemoryStore:
 
     @staticmethod
     def _totals(entry):
-        events, lost = entry["events"], entry["lost"]
+        events = entry["events"]
         return {
             "model_calls": sum(e["attempts"] for e in events if e["kind"] == "model"),
             "tool_calls": sum(e["attempts"] for e in events if e["kind"] == "tool"),
             "launches": sum(e["attempts"] for e in events if e["kind"] == "launch"),
             "steps": len(events),
             "spent_micro_usd": sum(
-                e["reserved_micro_usd"] if e["state"] == "started" else e["cost_micro_usd"] + lost[e["seq"]]
+                e["reserved_micro_usd"] if e["state"] == "started" else e["cost_micro_usd"] + e["lost_micro_usd"]
                 for e in events
             ),
         }

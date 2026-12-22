@@ -1,5 +1,6 @@
 """The researcher's tools: one checkout of the brief's repo, with read, write, run and submit held inside it."""
 import os
+import shutil
 import sys
 import threading
 from pathlib import Path
@@ -33,8 +34,10 @@ class Workspace:
         self._runner = runner
         self._lock = threading.Lock()
 
-    def _git(self, *args):
-        done = verdict._git([f"--git-dir={self.git_dir}", f"--work-tree={self.repo}", *args], cwd=self.repo)
+    def _git(self, *args, tree=None):
+        tree = tree or self.repo
+        done = verdict._git(["-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null",
+                             f"--git-dir={self.git_dir}", f"--work-tree={tree}", *args], cwd=tree)
         if done.returncode:
             raise WorkspaceError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout
@@ -43,12 +46,17 @@ class Workspace:
         with self._lock:
             if self.repo.is_dir():
                 return "already cloned; your edits are kept"
+            # The checkout gets its name only once it is complete, so a clone that died is done again.
+            partial = self.repo.with_name("repo.partial")
+            for leftover in (self.git_dir, partial):
+                shutil.rmtree(leftover, ignore_errors=True)
             self.repo.parent.mkdir(parents=True, exist_ok=True)
             done = verdict._git(["clone", "-q", "--bare", str(self.brief / "repo.bundle"), str(self.git_dir)])
             if done.returncode:
                 raise WorkspaceError(f"clone failed: {done.stderr.decode(errors='replace').strip()}")
-            self.repo.mkdir()
-            self._git("checkout", "-q", "--detach", self.base)
+            partial.mkdir()
+            self._git("checkout", "-q", "--detach", self.base, tree=partial)
+            partial.rename(self.repo)
             return f"cloned at {self.base[:12]}"
 
     def _need_clone(self):
@@ -96,12 +104,25 @@ class Workspace:
         with self._lock:
             self._need_clone()
             # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
-            for folder, dirs, files in os.walk(self.repo):
+            # A folder that cannot be listed could hide one, so it is refused too.
+            for folder, dirs, files in os.walk(self.repo, onerror=self._unlistable):
                 if ".git" in (dirs + files) and Path(folder) != self.repo:
                     raise WorkspaceError(f"remove the nested repository in {Path(folder).relative_to(self.repo)}")
+            # A fresh index each time: nothing from a refused or interrupted submit stays behind.
+            for stale in ("index", "index.lock"):
+                (self.git_dir / stale).unlink(missing_ok=True)
+            self._git("read-tree", self.base)
             self._git("add", "-A")
             diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames")
             patch = self._git(*diff, "--binary", self.base)
             names = self._git(*diff, "--name-only", "-z", self.base)
+            ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "-z")
             self.patch.write_bytes(patch)
-            return {"patch_bytes": len(patch), "files": sorted(n.decode() for n in names.split(b"\0") if n)}
+            return {"patch_bytes": len(patch), "files": _names(names), "ignored": _names(ignored)}
+
+    def _unlistable(self, err):
+        raise WorkspaceError(f"cannot list {Path(err.filename).relative_to(self.repo)}; fix its permissions")
+
+
+def _names(raw: bytes) -> list[str]:
+    return sorted(n.decode(errors="replace") for n in raw.split(b"\0") if n)
