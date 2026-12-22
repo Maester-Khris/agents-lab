@@ -123,3 +123,16 @@ def test_the_token_ceiling_submits_without_another_call_and_replays(tmp_path):
 def test_tool_calls_in_the_report_are_ignored(tmp_path):
     spec, _, result = lane(tmp_path, ["p", CLONE, write(), "done", "ok", write("late\n")])
     assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit"] and result.outcome == "completed"
+
+
+@pytest.mark.parametrize("name", [None, "", 7])
+def test_a_call_without_a_name_is_refused_not_a_crash(tmp_path, name):
+    script = ["p", [{"name": name, "args": {}}], "done", "ok", "report"]
+    script[1] = {"content": "", "tool_calls": script[1], "finish_reason": "tool_calls"}
+    spec, _, result = lane(tmp_path, script)
+    assert result.outcome == "completed" and [t for _, t in tool_steps(spec)] == ["unknown", "submit"]
+
+
+def test_only_a_true_pass_is_claimed(tmp_path):
+    _, _, result = lane(tmp_path, ["p", CLONE, write(), "done", DEV, "done", "ok", "r"], passed="no")
+    assert result.summary.startswith("dev_check: failed\n")
