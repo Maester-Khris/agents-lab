@@ -348,6 +348,7 @@ def test_restore_copes_with_a_tree_too_awkward_to_delete(ws):
     ws.run("i=0; while [ $i -lt 1500 ]; do mkdir d && cd d; i=$((i+1)); done; echo x > f")
     ws.restore(saved)
     assert ws.read("src/app.py") == "print('v1')\n" and not (ws.repo / "d").exists()
+    subprocess.run(["rm", "-rf", "--", str(ws.repo.parent)], check=True)  # pytest cannot delete a tree this deep
 
 
 def test_snapshots_name_objects_in_full_and_a_dead_lock_is_cleared(ws, tmp_path):
