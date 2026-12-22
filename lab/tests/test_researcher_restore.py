@@ -122,3 +122,31 @@ def test_a_checkpoint_that_does_not_apply_is_an_infra_failure(tmp_path):
     logged(spec, CLONE, ("write", True, hashlib.sha256(b"not a patch").hexdigest()))
     with pytest.raises(InfraFailure):
         restore_workspace(spec)
+
+
+def test_the_checkpoint_is_checked_before_the_checkout(tmp_path):
+    spec = make_spec(tmp_path)
+    sha = saved(spec, 1)
+    logged(spec, CLONE, ("write", True, sha))
+    spec.workspace.write("src/app.py", "v3\n")
+    (spec.lane_root / "checkpoints" / "step-1.patch").write_bytes(b"other")
+    with pytest.raises(InfraFailure):
+        restore_workspace(spec)
+    assert read(spec) == "v3\n"
+
+
+def test_only_this_lanes_finished_events_count_spilled_or_not(tmp_path):
+    spec = make_spec(tmp_path)
+    sha = saved(spec, 1)
+    logged(spec, CLONE, ("write", False, "unavailable"))
+    spec.store.begin("r1", NODE, 2, "tool", {"tool": "read", "args": {}})
+    spec.store.finish("r1", NODE, 2, {"pointer": "artifacts/x", "bytes": 9000, "sha256": "s", "tool": "read",
+                                      "ok": True, "workspace_sha": sha})
+    (spec.lane_root / "checkpoints" / "step-1.patch").rename(spec.lane_root / "checkpoints" / "step-2.patch")
+    spec.store.begin("r1", NODE, 3, "tool", {"tool": "run", "args": {}})
+    spec.store.begin("r1", "lane:other#1", 0, "tool", {"tool": "run", "args": {}})
+    spec.store.finish("r1", "lane:other#1", 0,
+                      {"tool": "run", "ok": False, "result": "", "error": "", "workspace_sha": "unavailable"})
+    spec.workspace.write("src/app.py", "v3\n")
+    restore_workspace(spec)
+    assert read(spec) == "v2\n"
