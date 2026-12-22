@@ -152,3 +152,14 @@ def test_remaining_counts_a_check_that_could_not_run(tmp_path, monkeypatch):
         w.verifier.dev(w.patch({"value.txt": "1\n"}))
     monkeypatch.undo()
     assert w.verifier.dev(w.patch({"value.txt": "2\n"}))["remaining"] == 3
+
+
+@pytest.mark.parametrize("command", ["mkdir d && touch d/f && chmod 000 d; exit 1", "chmod 000 .; exit 1"],
+                         ids=["inner", "root"])
+def test_a_locked_folder_still_ends_in_a_verdict(tmp_path, command):
+    w = World(tmp_path)
+    spec = json.loads((w.holdout / "task.json").read_text())
+    spec["check"]["dev"]["command"] = command
+    (w.holdout / "task.json").write_text(json.dumps(spec))
+    w.verifier = Verifier(w.holdout, w.bundle, w.store, "r", repeats=1)
+    assert w.verifier.final(w.patch({"value.txt": "80\n"})) == "fail"
