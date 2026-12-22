@@ -35,6 +35,8 @@ spec:
         image: lab-agent:local
         imagePullPolicy: Never
         command: ["sh", "/pod/init-workspace.sh"]
+        env:
+        - {name: RUN_ID, value: "__RUN_ID__"}
         volumeMounts:
         - {name: work, mountPath: /work}
         - {name: control, mountPath: /pod, subPath: pod, readOnly: true}

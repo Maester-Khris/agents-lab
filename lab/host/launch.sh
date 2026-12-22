@@ -73,6 +73,8 @@ done
 
 hours="$(awk "BEGIN{printf \"%.2f\", $minutes/60}")"
 deadline="$((minutes * 60 + 1200))"
+run_stamp="$(date +%Y-%m-%d-%H%M%S)"
+run_id="${run_stamp}-$(python3 -c 'import secrets; print(f"{secrets.randbelow(10**12):012d}")')"
 
 render_lane() {
   local lane="$1" db="$2" model="$3"
@@ -85,6 +87,7 @@ render_lane() {
       -e "s|__SEGMENT_MIN__|$segment_min|g" \
       -e "s|__MAX_CALLS__|$max_calls|g" \
       -e "s|__MAX_ROWS__|$max_rows|g" \
+      -e "s|__RUN_ID__|$run_id|g" \
       -e "s|__NAMESPACE__|$namespace|g" "$ROOT/job/k8s/60-job.yaml"
 }
 
@@ -125,7 +128,6 @@ for lane in "${lanes[@]}"; do
   fi
 done
 
-run_stamp="$(date +%Y-%m-%d-%H%M%S)"
 for lane in "${lanes[@]}"; do
   results="$ROOT/job/results-$lane"
   # Move any prior run artifacts (a stale patch could be graded as the new run's work, and a stale run.json holds an expired deadline).
