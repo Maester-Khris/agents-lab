@@ -29,3 +29,7 @@ Decision: keep the spending gate in the code as the limit that acts before a cal
 ### Idle cost of Firestore
 Nothing at our size: one database per project has a free daily quota (1 GiB stored, 50,000 reads, 20,000 writes,
 20,000 deletes) ([pricing](https://cloud.google.com/firestore/pricing)). Not measured: no database has been created.
+
+### Default service account
+Turning on Compute Engine creates a default service account with the Editor role, and a job deployed without an
+identity runs as it. Decision: every job names its own identity, and candidate code never runs under the default one.
