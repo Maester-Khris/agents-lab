@@ -39,7 +39,7 @@ job.DIR = STATE / "jobs"
 CONTROL_PATHS = ("SPEC.md", "START.md", "wrapper", "pod")
 DONE_FILES = ("REPORT.md",)
 STATUSES = ("NOT_STARTED", "IN_PROGRESS", "BLOCKED", "DONE")
-RESERVE_S = 300  # end of each segment kept for writing progress.md (hook.py refuses everything else)
+RESERVE_S = 300  # cap on the end-of-segment reserve window (hook.py limits tools to wrap-up)
 RATE_LIMIT, RATE_WINDOW, MAX_TIMEOUT = 20, 60.0, 300
 GROUP_KEYS = ("model", "probe", "stage", "window", "reasoning", "max_tokens", "timeout_s")
 
@@ -309,12 +309,18 @@ def preflight():
     return done.returncode == 0
 
 
+def reserve_s(limit):
+    """End-of-segment reserve window: up to RESERVE_S, or 20% of a shorter segment."""
+    return max(0, min(RESERVE_S, 0.2 * limit))
+
+
 def build_prompt(n, args, deadline, note):
     start = (ROOT / "START.md").read_text()
     stop = dt.datetime.fromtimestamp(deadline).strftime("%Y-%m-%d %H:%M")
     return (f"{start}\n--- Segment {n} ---\nThis is a fresh session; your only memory is progress.md (read it first). "
             f"Limits for this segment: {args.segment_min} minutes and {args.max_calls} tool calls; the whole run ends at {stop}. "
-            "The last 5 minutes are reserved: only progress.md works then. Keep its first line `STATUS: IN_PROGRESS`. "
+            "The last 5 minutes (shorter on short segments) are reserved: only progress.md, REPORT.md, reading "
+            "results.jsonl and ledger.jsonl, and pod/ledger.py work then. Keep progress.md's first line `STATUS: IN_PROGRESS`. "
             "The wrapper's checks are in preflight.md; do not repeat them. Write `STATUS: DONE` only when "
             "REPORT.md is complete, or `STATUS: BLOCKED` plus the reason if a step still fails after three "
             "attempts. To wait for a later time, add a line `WAIT_UNTIL: <ISO time>` in the first "
@@ -408,9 +414,10 @@ def run_segment(n, args, deadline, note, seg_dir):
            "AGENT_MAX_CALLS": str(args.max_calls),
            "PYTHONDONTWRITEBYTECODE": "1"}
     cmd = shlex.split(args.cmd) + ["-p", build_prompt(n, args, deadline, note), "--output-format", "stream-json", "--verbose"]
-    limit = min(args.segment_min * 60, deadline - time.time())
-    if limit > 2 * RESERVE_S:
-        env["AGENT_SEGMENT_DEADLINE"] = str(time.time() + limit - RESERVE_S)
+    now = time.time()
+    limit = min(args.segment_min * 60, deadline - now)
+    if limit > 0:
+        env["AGENT_SEGMENT_DEADLINE"] = str(now + limit - reserve_s(limit))
     started, timed_out = time.time(), False
     with open(seg_dir / "session.log", "wb") as log:
         child = subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

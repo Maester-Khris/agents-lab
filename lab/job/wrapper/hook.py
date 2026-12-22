@@ -24,6 +24,10 @@ PROTECTED = ("graders", "fixtures", "wrapper", ".claude", ".agent-state", "grade
 DEFAULT_REPO = "/work/repo"
 HIDDEN = "_selfcheck"
 PROGRESS = ROOT / "progress.md"
+REPORT = ROOT / "REPORT.md"
+RESULTS = ROOT / "results.jsonl"
+LEDGER = ROOT / "ledger.jsonl"
+LEDGER_SCRIPT = ROOT / "pod" / "ledger.py"
 WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
 PY_WRITE = re.compile(r"open\([^)]*['\"][wax]b?\+?['\"]|write_text|write_bytes|shutil\.(copy|move|rmtree)|"
                       r"os\.(remove|rename|unlink)")
@@ -116,25 +120,109 @@ def bash_violation(command, cwd=None, env=os.environ):
     return None
 
 
-def over_limit(env, now=time.time):
+def _limit_status(env, now=time.time):
+    """Return (kind, reason) when a deadline or call budget is reached, else None."""
     deadline = float(env.get("AGENT_DEADLINE") or 0)
     if deadline and now() > deadline:
-        return "the run deadline has passed"
+        return "deadline", "the run deadline has passed"
+    state, limit = env.get("AGENT_STATE_DIR"), int(env.get("AGENT_MAX_CALLS") or 0)
+    if state and limit:
+        Path(state).mkdir(parents=True, exist_ok=True)
+        with open(Path(state) / "calls", "a+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            handle.seek(0)
+            count = int(handle.read().strip() or 0) + 1
+            handle.seek(0)
+            handle.truncate()
+            handle.write(str(count))
+        if count > limit:
+            return "budget", f"the tool-call budget for this segment ({limit}) is used"
     reserve = float(env.get("AGENT_SEGMENT_DEADLINE") or 0)
     if reserve and now() > reserve:
-        return "this segment ends in under 5 minutes"
-    state, limit = env.get("AGENT_STATE_DIR"), int(env.get("AGENT_MAX_CALLS") or 0)
-    if not state or not limit:
+        return "reserve", "this segment is in its reserve window"
+    return None
+
+
+def over_limit(env, now=time.time):
+    status = _limit_status(env, now)
+    return status[1] if status else None
+
+
+def _resolved_target(path, cwd):
+    if not path:
         return None
-    Path(state).mkdir(parents=True, exist_ok=True)
-    with open(Path(state) / "calls", "a+") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        handle.seek(0)
-        count = int(handle.read().strip() or 0) + 1
-        handle.seek(0)
-        handle.truncate()
-        handle.write(str(count))
-    return f"the tool-call budget for this segment ({limit}) is used" if count > limit else None
+    try:
+        return (Path(cwd or ROOT) / path).resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def _has_unsafe_shell_syntax(command):
+    if any(bad in command for bad in ("\n", "\r", "`", "$(", "<(", ">(")):
+        return True
+    in_single = in_double = escaped = False
+    for ch in command:
+        if escaped:
+            escaped = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if in_double:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if ch == "'":
+            in_single = True
+        elif ch == '"':
+            in_double = True
+        elif ch == "\\" or ch in ";&|<>()":
+            return True
+    return in_single or in_double or escaped
+
+
+def _allowed_reserve_bash(command, cwd):
+    """Allow only a single `python3 ROOT/pod/ledger.py add|set|reconcile ...` targeting ROOT/ledger.jsonl."""
+    if not isinstance(command, str) or not command.strip() or _has_unsafe_shell_syntax(command):
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if len(tokens) < 3 or tokens[0] != "python3" or tokens[2] not in {"add", "set", "reconcile"}:
+        return False
+    if _resolved_target(tokens[1], cwd) != LEDGER_SCRIPT.resolve():
+        return False
+    file_targets, i = [], 3
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--file":
+            if i + 1 >= len(tokens):
+                return False
+            file_targets.append(tokens[i + 1])
+            i += 2
+        elif tok.startswith("--file="):
+            file_targets.append(tok.split("=", 1)[1])
+            i += 1
+        elif tok.startswith("--f"):
+            return False
+        else:
+            i += 1
+    return len(file_targets) == 1 and _resolved_target(file_targets[0], cwd) == LEDGER.resolve()
+
+
+def _allowed_in_reserve(tool, args, cwd, target):
+    if target is not None:
+        if tool in {"Read", "Write", "Edit"} and target == REPORT.resolve():
+            return True
+        if tool == "Read" and target in {RESULTS.resolve(), LEDGER.resolve()}:
+            return True
+    if tool == "Bash":
+        return _allowed_reserve_bash(args.get("command", ""), cwd)
+    return False
 
 
 def decide(payload, env=os.environ, now=time.time):
@@ -149,12 +237,20 @@ def decide(payload, env=os.environ, now=time.time):
         reason = bash_violation(args.get("command", ""), cwd, env)
         if reason:
             return f"blocked: {reason}"
-    over = over_limit(env, now)
-    if over:
-        progress = tool in WRITE_TOOLS | {"Read"} and path and (Path(cwd or ROOT) / path).resolve() == PROGRESS
-        if not progress:
-            return (f"Stop: {over}. Only progress.md can still be read or written. Update it now (STATUS line, what is "
-                    "done, what is next), then end your turn.")
+    limit = _limit_status(env, now)
+    if limit:
+        kind, over = limit
+        target = _resolved_target(path, cwd)
+        if tool in WRITE_TOOLS | {"Read"} and target == PROGRESS.resolve():
+            return None
+        if kind == "reserve" and _allowed_in_reserve(tool, args, cwd, target):
+            return None
+        if kind == "reserve":
+            return (f"Stop: {over}. Only progress.md, REPORT.md, reading results.jsonl and ledger.jsonl, and "
+                    "pod/ledger.py are allowed now. Wrap up and update progress.md (STATUS line, what is done, "
+                    "what is next), then end your turn.")
+        return (f"Stop: {over}. Only progress.md can still be read or written. Update it now (STATUS line, what is "
+                "done, what is next), then end your turn.")
     return None
 
 
