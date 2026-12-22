@@ -8,7 +8,7 @@ import verdict
 from researcher_common import InfraFailure
 from researcher_helpers import NODE, fake_runner, make_spec, run
 from researcher_tools import SubmitInfo, logged_tool_call, open_mcp_tools
-from runlog import Conflict
+from runlog import Conflict, _hash_request
 from verifier import DevLimit, VerifierError
 
 
@@ -70,8 +70,8 @@ def test_calls_are_logged_and_changes_checkpointed(tmp_path):
     assert last == SubmitInfo(str(spec.lane_root.resolve() / "checkpoints" / "step-5.patch"),
                               hashlib.sha256(patch).hexdigest(), len(patch))
     e = events(spec)[1]
-    assert (e["node"], e["kind"], e["request"] if "request" in e else None, e["reserved_micro_usd"]) == (
-        NODE, "tool", None, 0)
+    assert (e["node"], e["kind"], e["reserved_micro_usd"]) == (NODE, "tool", 0)
+    assert e["request_hash"] == _hash_request({"tool": "write", "args": WRITE[1]})
 
 
 @pytest.mark.parametrize("name,args,changes", [
