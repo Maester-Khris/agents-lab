@@ -82,12 +82,12 @@ def test_a_call_in_flight_at_a_kill_is_counted_again(store):
     store.begin("r1", "plan", 0, "model", {}, reserve_micro_usd=500)
     again = store.begin("r1", "plan", 0, "model", {}, reserve_micro_usd=500)
     assert (again["attempts"], again["reserved_micro_usd"], again["seq"]) == (2, 1000, 0)
-    assert store.totals("r1") == {"model_calls": 2, "tool_calls": 0, "steps": 1, "spent_micro_usd": 1000}
+    assert store.totals("r1") == {"model_calls": 2, "tool_calls": 0, "launches": 0, "steps": 1, "spent_micro_usd": 1000}
     store.finish("r1", "plan", 0, "x", cost_micro_usd=200)
     assert store.totals("r1")["spent_micro_usd"] == 700  # actual cost plus the lost attempt's reserve
     store.begin("r1", "act", 0, "tool", {})
     store.finish("r1", "act", 0, "y")
-    assert store.totals("r1") == {"model_calls": 2, "tool_calls": 1, "steps": 2, "spent_micro_usd": 700}
+    assert store.totals("r1") == {"model_calls": 2, "tool_calls": 1, "launches": 0, "steps": 2, "spent_micro_usd": 700}
 
 
 def test_admit_sees_the_totals_and_can_refuse(store):
@@ -136,3 +136,14 @@ def test_values_are_json_copies(store):
         store.begin("r1", "plan", 1, "model", {"x": object()})
     assert len(store.events("r1")) == 1
     assert runlog.FINAL == {"passed", "failed", "out_of_budget", "error"}
+
+
+@pytest.mark.parametrize("amount", [-1, 1.5, True, "1"])
+def test_money_is_a_whole_number_and_never_negative(store, amount):
+    with pytest.raises(ValueError):
+        store.begin("r1", "plan", 0, "model", {}, reserve_micro_usd=amount)
+    assert store.events("r1") == []
+    store.begin("r1", "plan", 0, "model", {})
+    with pytest.raises(ValueError):
+        store.finish("r1", "plan", 0, "x", cost_micro_usd=amount)
+    assert store.events("r1")[0]["state"] == "started"
