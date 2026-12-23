@@ -1,5 +1,10 @@
 """The local entry point, from a submitted pack to a verdict. Only the model is fake."""
 import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
 
 import run_local
 from contract import FakeModel
@@ -47,6 +52,27 @@ def test_a_crash_still_leaves_the_log(tmp_path):
         run_local.main(argv(pack(tmp_path / "pack"), work), complete=FakeModel(["plan", Kill()]))
     except BaseException:
         pass
+    assert json.loads((work / "run.json").read_text())["events"]
+
+
+# A process of its own: without a handler the signal ends it on the spot, and it would take pytest with it.
+STOPPED = """import asyncio, os, signal, sys
+import conftest, run_local
+
+async def complete(*args):
+    os.kill(os.getpid(), getattr(signal, sys.argv[1]))
+    await asyncio.sleep(5)
+
+raise SystemExit(run_local.main(sys.argv[2:], complete=complete))
+"""
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_stopped_run_still_leaves_the_log(tmp_path, name):
+    work = tmp_path / "work"
+    done = subprocess.run([sys.executable, "-c", STOPPED, name, *argv(pack(tmp_path / "pack"), work)],
+                          cwd=Path(__file__).parent, capture_output=True, timeout=60)
+    assert done.returncode > 0, done.stderr.decode()
     assert json.loads((work / "run.json").read_text())["events"]
 
 
