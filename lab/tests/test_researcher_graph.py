@@ -200,7 +200,8 @@ def test_a_passing_dev_check_on_the_submitted_work_ends_the_lane(tmp_path, check
 @pytest.mark.parametrize("turns", [
     [SUBMIT, write("v3\n"), DEV],  # an edit that was not submitted when the check passed
     [SUBMIT, [DEV, write("v3\n")]],  # an edit right after it
-], ids=["before", "after"])
+    [SUBMIT, [DEV, write("v3\n"), SUBMIT]],  # submitted again, but that patch was never checked
+], ids=["before", "after", "resubmitted"])
 def test_a_passing_check_does_not_end_a_lane_with_unsubmitted_work(tmp_path, turns):
     spec, _, result = lane(tmp_path, [CLONE, write(), *turns, "done", "ok", "report"])
     assert [t for _, t in tool_steps(spec)][-1] == "submit" and result.outcome == "completed"
