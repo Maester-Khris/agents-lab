@@ -162,23 +162,21 @@ class Workspace:
 
     def submit(self) -> dict:
         with self._lock:
-            patch, names = self._diff()
-            touched = [n for n in (os.fsdecode(raw) for raw in names.split(b"\0") if raw)
-                       if self.pack.is_repo_protected(n)]
-            if touched:  # the verifier would fail it; say so while there is still time to undo it
-                raise WorkspaceError(f"protected paths changed, undo these first: {', '.join(touched[:NAME_LIMIT])}")
+            patch, names, left_out = self._diff()
             ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
             partial = self.patch.with_suffix(".partial")
             partial.write_bytes(patch)
             partial.replace(self.patch)  # an earlier patch is never left half overwritten
-            return {"patch_bytes": len(patch), "files": _names(names), "ignored": _names(ignored)}
+            return {"patch_bytes": len(patch), "files": _names(names), "ignored": _names(ignored),
+                    "left_out": _names(left_out)}
 
     def snapshot(self) -> bytes:
         """Every change since BASE, for a checkpoint; `restore` takes it back."""
         with self._lock:
             return self._diff()[0]
 
-    def _diff(self) -> tuple[bytes, bytes]:
+    def _diff(self) -> tuple[bytes, bytes, bytes]:
+        """The patch, the files in it, and the changed files left out of it because the verifier would refuse them."""
         self._need_clone()
         self._own_checkout()
         # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
@@ -192,8 +190,15 @@ class Workspace:
         self._git("read-tree", self.base)
         self._git("add", "-A", "--", ".", *_COMPILED)
         diff = ("diff", "--cached", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames")
-        return (self._git(*diff, "--binary", self.base, "--"),
-                self._git(*diff, "--name-only", "-z", self.base, "--"))
+        names = (*diff, "--name-only", "-z", self.base, "--")
+        left_out = b"".join(raw + b"\0" for raw in self._git(*names).split(b"\0")
+                            if raw and verdict.off_limits(self.pack, os.fsdecode(raw)))
+        if left_out:  # back to BASE in the index only: a model cannot undo a protected change, so it must not block
+            listed = self.git_dir / "left-out"
+            listed.write_bytes(left_out)
+            self._git("--literal-pathspecs", "reset", "-q", self.base, f"--pathspec-from-file={listed}",
+                      "--pathspec-file-nul")
+        return self._git(*diff, "--binary", self.base, "--"), self._git(*names), left_out
 
     def _unlistable(self, err):
         raise WorkspaceError(f"cannot list {self._shown(err.filename)}; fix its permissions")

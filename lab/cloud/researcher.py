@@ -1,4 +1,4 @@
-"""The researcher's LangGraph state machine: plan, act, submit, self-check, and report."""
+"""The researcher's LangGraph state machine: act, submit, self-check, and report."""
 from __future__ import annotations
 
 import hashlib
@@ -22,7 +22,10 @@ _SYSTEM_PROMPT = (
     "You are an autonomous research engineer working on a coding task in an isolated repository. "
     "Use the provided tools carefully, follow all constraints, and submit your changes when ready."
 )
-_ACT_PROMPT = "Implement your plan using the available tools. When finished, reply without tool calls to submit."
+_REMINDER = (
+    "Your reply called no tool, and nothing in the repository has changed yet. Use the tool calls themselves: a call "
+    "written out as text does nothing. If no change is needed, reply again without a tool call."
+)
 _SELF_CHECK_PROMPT = (
     "Self-check: use dev_check to grade your submitted patch or fix any problems with tools. "
     "Reply without tool calls if everything is ready."
@@ -35,6 +38,7 @@ _BUDGET_NOTE = (
     "Model calls left, counting this one: {left}. The last is kept for the final report, so edit and test early. "
     "You can call several tools in one reply."
 )
+_NO_CHANGE = hashlib.sha256(b"").hexdigest()
 _REPORT_PROMPT = "Write a concise final report summarizing what you tried, what changed, and the results."
 
 
@@ -51,6 +55,8 @@ class GraphState(TypedDict):
     route: str
     summary_text: str
     cap: str | None
+    changed: bool
+    reminded: bool
 
 
 def _initial_messages(spec: LaneSpec) -> list[dict]:
@@ -61,8 +67,9 @@ def _initial_messages(spec: LaneSpec) -> list[dict]:
         f"Lane brief:\n{spec.lane_brief}\n\n"
         f"Protected paths (do not modify): {protected}\n"
         f"Dev command: {dev_cmd}\n\n"
-        f"You have {spec.max_model_calls} model calls in total, including this plan and a final report.\n"
-        "First, outline your plan without calling tools."
+        f"You have {spec.max_model_calls} model calls in total, including a final report.\n"
+        "Say your plan briefly as you start, and call tools from your first reply. "
+        "When you are finished, reply without tool calls to submit."
     )
     return [
         {"role": "system", "content": _SYSTEM_PROMPT},
@@ -177,20 +184,18 @@ def build_graph(
 ):
     """Build the uncheckpointed researcher StateGraph; the run log provides replay."""
 
-    async def plan(state: GraphState) -> dict:
-        if limited := _limit_route(state, spec):
-            return limited
-        _, update = await _model_step(state, spec, schemas, "plan", ignore_tools=True, on_step=on_step)
-        return {**update, "route": "act"}
-
     async def act(state: GraphState) -> dict:
         if limited := _limit_route(state, spec):
             return limited
-        # Avoid ending the request with an assistant message on the transition from plan.
-        extra = _ACT_PROMPT if state["messages"][-1]["role"] == "assistant" else None
-        _, update = await _model_step(state, spec, schemas, "act", extra_user=extra, on_step=on_step)
+        # Only a reply without tools leads back here with the assistant's message last.
+        again = state["messages"][-1]["role"] == "assistant"
+        _, update = await _model_step(
+            state, spec, schemas, "act", extra_user=_REMINDER if again else None, on_step=on_step
+        )
         if update["pending_calls"]:
             return {**update, "route": "run_tools"}
+        if not state["changed"] and not state["reminded"]:
+            return {**update, "reminded": True, "route": "act"}
         return {**update, "after_submit": "self_check", "route": "submit"}
 
     async def run_tools(state: GraphState) -> dict:
@@ -199,6 +204,7 @@ def build_graph(
         last_submit = state["last_submit"]
         dev_checks = dict(state["dev_checks"])
         prev_submit_ok = False
+        changed = state["changed"]
         for call in state["pending_calls"]:
             if on_step is not None:
                 on_step(step)
@@ -208,6 +214,8 @@ def build_graph(
             if resp["tool"] == "dev_check" and resp["ok"] and last_submit is not None:
                 _record_dev_check(dev_checks, last_submit.sha256, resp["result"])
             prev_submit_ok = resp["tool"] == "submit" and bool(resp["ok"])
+            if resp["workspace_sha"] not in (None, "unavailable"):  # logged, so a replay decides the same
+                changed = resp["workspace_sha"] != _NO_CHANGE
             messages.append({
                 "role": "tool",
                 "tool_call_id": call["id"],
@@ -224,6 +232,7 @@ def build_graph(
             "last_submit": last_submit,
             "prev_submit_ok": prev_submit_ok,
             "dev_checks": dev_checks,
+            "changed": changed,
         }
 
     async def submit(state: GraphState) -> dict:
@@ -266,17 +275,15 @@ def build_graph(
         return state["route"]
 
     builder = StateGraph(GraphState)
-    builder.add_node("plan", plan)
     builder.add_node("act", act)
     builder.add_node("run_tools", run_tools)
     builder.add_node("submit", submit)
     builder.add_node("self_check", self_check)
     builder.add_node("report", report)
 
-    builder.add_edge(START, "plan")
-    builder.add_conditional_edges("plan", _route, {"act": "act", "submit": "submit", END: END})
+    builder.add_edge(START, "act")
     builder.add_conditional_edges(
-        "act", _route, {"run_tools": "run_tools", "submit": "submit", "report": "report", END: END}
+        "act", _route, {"act": "act", "run_tools": "run_tools", "submit": "submit", "report": "report", END: END}
     )
     builder.add_edge("run_tools", "act")
     builder.add_conditional_edges(
@@ -411,9 +418,11 @@ async def run_lane(spec: LaneSpec) -> LaneResult:
                     "prev_submit_ok": False,
                     "dev_checks": {},
                     "after_submit": "self_check",
-                    "route": "plan",
+                    "route": "act",
                     "summary_text": "",
                     "cap": None,
+                    "changed": False,
+                    "reminded": False,
                 }
                 final = await graph.ainvoke(initial, config={"recursion_limit": 4 * spec.max_model_calls + 10})
             except NodeCancelledError:

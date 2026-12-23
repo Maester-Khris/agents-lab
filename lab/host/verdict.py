@@ -11,6 +11,7 @@ import argparse
 import json
 import math
 import os
+import posixpath
 from pathlib import Path
 import shutil
 import signal
@@ -141,6 +142,19 @@ def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
         cmd.extend(["-C", str(cwd)])
     cmd.extend(args)
     return subprocess.run(cmd, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+
+
+def off_limits(pack, path: str) -> bool:
+    """True for a file no patch may change: protected, compiled, or one Python would import instead of protected code."""
+    if pack.is_repo_protected(path) or path.endswith((".pyc", ".pyo", ".so", ".pyd")):
+        return True
+    for entry in map(posixpath.normpath, pack.protected):
+        if entry.endswith(".py"):  # a package of the same name wins over the module
+            if path == entry[:-3] or path.startswith(entry[:-3] + "/"):
+                return True
+        elif path == entry + ".py":  # and a module wins over a folder without __init__.py
+            return True
+    return False
 
 
 def _run_sandboxed(
@@ -418,11 +432,10 @@ def grade(
                 changed=changed,
             )
 
-        # Python runs a compiled file in place of the source beside it, so one could stand in for a protected module.
-        compiled = [p for p in changed if p.endswith((".pyc", ".pyo"))]
-        if compiled:
-            return _make_verdict("fail", f"added compiled Python file(s): {', '.join(compiled)}", min_gain,
-                                 changed=changed)
+        shadows = [p for p in changed if off_limits(pack, p)]
+        if shadows:
+            return _make_verdict("fail", f"file(s) Python could load instead of the real code: {', '.join(shadows)}",
+                                 min_gain, changed=changed)
 
         if pack.check_dev is not None:
             dev_copy = tmp_path / "dev-copy"
