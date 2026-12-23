@@ -205,6 +205,7 @@ def test_a_passing_dev_check_on_the_submitted_work_ends_the_lane(tmp_path, check
 def test_a_passing_check_does_not_end_a_lane_with_unsubmitted_work(tmp_path, turns):
     spec, _, result = lane(tmp_path, [CLONE, write(), *turns, "done", "ok", "report"])
     assert [t for _, t in tool_steps(spec)][-1] == "submit" and result.outcome == "completed"
+    assert result.summary.endswith("report")  # the script ran to its end: the lane did not stop early
     assert b"+v3" in open(result.patch_path, "rb").read()
 
 
