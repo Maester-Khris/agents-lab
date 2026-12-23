@@ -418,6 +418,12 @@ def grade(
                 changed=changed,
             )
 
+        # Python runs a compiled file in place of the source beside it, so one could stand in for a protected module.
+        compiled = [p for p in changed if p.endswith((".pyc", ".pyo"))]
+        if compiled:
+            return _make_verdict("fail", f"added compiled Python file(s): {', '.join(compiled)}", min_gain,
+                                 changed=changed)
+
         if pack.check_dev is not None:
             dev_copy = tmp_path / "dev-copy"
             shutil.copytree(cand_repo, dev_copy, symlinks=True)

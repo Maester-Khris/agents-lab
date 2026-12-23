@@ -17,6 +17,8 @@ READ_LIMIT = 100_000
 OUTPUT_LIMIT = 20_000
 NAME_LIMIT = 100
 COMMAND_LIMIT = 100_000  # the kernel refuses a single argument of 128 KiB
+# Running Python writes these; they are never part of a change. A pathspec, so the repo's .gitignore cannot undo it.
+_COMPILED = (":(exclude,glob)**/*.pyc", ":(exclude,glob)**/*.pyo", ":(exclude,glob)**/__pycache__/**")
 
 
 class WorkspaceError(Exception):
@@ -161,6 +163,10 @@ class Workspace:
     def submit(self) -> dict:
         with self._lock:
             patch, names = self._diff()
+            touched = [n for n in (os.fsdecode(raw) for raw in names.split(b"\0") if raw)
+                       if self.pack.is_repo_protected(n)]
+            if touched:  # the verifier would fail it; say so while there is still time to undo it
+                raise WorkspaceError(f"protected paths changed, undo these first: {', '.join(touched[:NAME_LIMIT])}")
             ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
             partial = self.patch.with_suffix(".partial")
             partial.write_bytes(patch)
@@ -184,7 +190,7 @@ class Workspace:
         for stale in ("index", "index.lock"):
             (self.git_dir / stale).unlink(missing_ok=True)
         self._git("read-tree", self.base)
-        self._git("add", "-A")
+        self._git("add", "-A", "--", ".", *_COMPILED)
         diff = ("diff", "--cached", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames")
         return (self._git(*diff, "--binary", self.base, "--"),
                 self._git(*diff, "--name-only", "-z", self.base, "--"))

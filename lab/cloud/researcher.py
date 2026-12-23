@@ -31,6 +31,10 @@ _SELF_CHECK_NO_DEV_PROMPT = (
     "Self-check: review your submitted work and fix any problems with tools (or use dev_check if available). "
     "Reply without tool calls if everything is ready."
 )
+_BUDGET_NOTE = (
+    "Model calls left, counting this one: {left}. The last is kept for the final report, so edit and test early. "
+    "You can call several tools in one reply."
+)
 _REPORT_PROMPT = "Write a concise final report summarizing what you tried, what changed, and the results."
 
 
@@ -57,6 +61,7 @@ def _initial_messages(spec: LaneSpec) -> list[dict]:
         f"Lane brief:\n{spec.lane_brief}\n\n"
         f"Protected paths (do not modify): {protected}\n"
         f"Dev command: {dev_cmd}\n\n"
+        f"You have {spec.max_model_calls} model calls in total, including this plan and a final report.\n"
         "First, outline your plan without calling tools."
     )
     return [
@@ -122,6 +127,11 @@ async def _model_step(
     on_step: Callable[[int], None] | None = None,
 ) -> tuple[dict, dict]:
     messages = list(state["messages"])
+    if ignore_tools:
+        schemas = []  # offered tools get called, and this reply's calls are thrown away with its text
+    else:  # from logged state only, so a replay sends the same request
+        note = _BUDGET_NOTE.format(left=spec.max_model_calls - state["model_calls"])
+        extra_user = note if extra_user is None else f"{extra_user}\n\n{note}"
     if extra_user is not None:
         messages.append({"role": "user", "content": extra_user})
     step = state["step"]
