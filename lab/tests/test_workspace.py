@@ -94,7 +94,8 @@ def test_submit_returns_every_change_as_a_patch(ws, brief_dir, tmp_path):
     ws.write("src/pkg/new.py", "x = 1\n")
     out = ws.submit()
     patch = tmp_path / "ws" / "submission.patch"
-    assert out == {"patch_bytes": patch.stat().st_size, "files": ["src/app.py", "src/pkg/new.py"], "ignored": []}
+    assert out == {"patch_bytes": patch.stat().st_size, "files": ["src/app.py", "src/pkg/new.py"], "ignored": [],
+                   "left_out": []}
     fresh = tmp_path / "fresh"
     git(tmp_path, "clone", "-q", str(brief_dir / "repo.bundle"), str(fresh))
     git(fresh, "checkout", "-q", (brief_dir / "BASE").read_text().strip())
@@ -311,7 +312,8 @@ def test_a_snapshot_restores_the_checkout_on_a_fresh_disk(ws, brief_dir, tmp_pat
     other = Workspace(brief_dir, tmp_path / "other", runner=fake_runner)
     other.restore(saved)
     assert other.read("src/app.py") == "print('v2')\n" and other.read("added.txt") == "new\n"
-    assert not (other.repo / "tests/test_app.py").exists() and other.snapshot() == saved
+    # a change to a protected path is not part of a snapshot: the file comes back as it was
+    assert (other.repo / "tests/test_app.py").exists() and other.snapshot() == saved
 
 
 def test_restore_drops_later_edits_even_from_locked_folders(ws):

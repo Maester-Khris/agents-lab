@@ -58,8 +58,7 @@ def test_a_pass_on_an_earlier_patch_is_not_claimed_for_the_final_one(tmp_path):
 
 
 def test_the_messages_are_ones_a_provider_accepts(tmp_path):
-    script = [{"content": "", "tool_calls": [CLONE], "finish_reason": "tool_calls"},  # the plan may not call tools
-              [CLONE, {"name": "read", "args": {"path": "src/app.py"}}], {"name": "rm", "args": "junk"},
+    script = [[CLONE, {"name": "read", "args": {"path": "src/app.py"}}], {"name": "rm", "args": "junk"},
               "done", "fine", "report"]
     spec, model, _ = lane(tmp_path / "a", list(script))
     assert [t for _, t in tool_steps(spec)] == ["clone", "read", "rm", "submit"]
@@ -67,12 +66,12 @@ def test_the_messages_are_ones_a_provider_accepts(tmp_path):
     assert spec.goal in first and spec.lane_brief in first
     last = model.calls[-1]["messages"]
     calls = [c for m in last if m["role"] == "assistant" for c in m.get("tool_calls", [])]
-    assert [c["id"] for c in calls] == ["call_1_0", "call_1_1", "call_4_0"]
+    assert [c["id"] for c in calls] == ["call_0_0", "call_0_1", "call_3_0"]
     assert [c["type"] for c in calls] == ["function"] * 3
     assert [c["function"]["name"] for c in calls] == ["clone", "read", "rm"]
     assert [json.loads(c["function"]["arguments"]) for c in calls] == [{}, {"path": "src/app.py"}, {"raw": "junk"}]
     replies = [m for m in last if m["role"] == "tool"]
-    assert [m["tool_call_id"] for m in replies] == ["call_1_0", "call_1_1", "call_4_0"]
+    assert [m["tool_call_id"] for m in replies] == ["call_0_0", "call_0_1", "call_3_0"]
     assert json.loads(replies[1]["content"]) == {"ok": True, "result": "print('v1')\n", "error": None}
     assert all(m["content"] for m in last if m["role"] == "assistant")
     for i, message in enumerate(last):  # replies follow their calls with nothing in between
