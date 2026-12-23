@@ -80,9 +80,9 @@ def test_the_messages_are_ones_a_provider_accepts(tmp_path):
             assert last[i + offset]["tool_call_id"] == call["id"]
     assert any(m["role"] == "user" and "submit" in m["content"] for m in last[1:])
     offered = [c["tools"] for c in model.calls]
-    assert offered[0] == offered[-1] == []  # a call whose tool calls are thrown away is offered none
-    assert offered[1:-1] == [offered[1]] * (len(offered) - 2)
-    assert [s["function"]["name"] for s in offered[1]][-1] == "dev_check"
+    assert offered[-1] == []  # the report's tool calls are thrown away, so it is offered none
+    assert offered[:-1] == [offered[0]] * (len(offered) - 1)
+    assert [s["function"]["name"] for s in offered[0]][-1] == "dev_check"
 
 
 def test_the_same_script_sends_the_same_requests_anywhere(tmp_path):
@@ -147,6 +147,7 @@ def test_each_call_that_can_use_tools_says_how_many_calls_are_left(tmp_path):
         return [m["content"] for m in call["messages"] if "Model calls left" in str(m["content"])]
 
     assert "8 model calls in total" in json.dumps(model.calls[0]["messages"])
+    assert "Model calls left, counting this one: 8." in note(model.calls[0])[-1]
     assert "Model calls left, counting this one: 7." in note(model.calls[1])[-1]
     assert "Model calls left, counting this one: 5." in note(model.calls[3])[-1]
     assert model.calls[-1]["messages"][-1]["content"].startswith("Write a concise final report")
@@ -154,3 +155,19 @@ def test_each_call_that_can_use_tools_says_how_many_calls_are_left(tmp_path):
         for i, message in enumerate(call["messages"]):
             for offset, made in enumerate(message.get("tool_calls", []), start=1):
                 assert call["messages"][i + offset]["tool_call_id"] == made["id"]
+
+
+def reminded(call):
+    return [m for m in call["messages"] if "called no tool" in str(m["content"])]
+
+
+def test_a_reply_without_tools_is_reminded_once_while_nothing_has_changed(tmp_path):
+    _, model, result = lane(tmp_path, ['{"tool": "read"}', "still text", "ok", "report"])
+    assert len(model.calls) == 4 and result.outcome == "completed"
+    assert not reminded(model.calls[0]) and len(reminded(model.calls[1])) == 1
+    assert len(reminded(model.calls[-1])) == 1  # once, not again after the second text reply
+
+
+def test_no_reminder_once_something_has_changed(tmp_path):
+    _, model, _ = lane(tmp_path, [CLONE, write(), "done", "ok", "report"])
+    assert len(model.calls) == 5 and not reminded(model.calls[-1])

@@ -1,6 +1,7 @@
 """The host decides pass or fail from the saved patch and the hidden check, never from what the agent reports."""
 import json
 import subprocess
+from types import SimpleNamespace
 import sys
 
 import pytest
@@ -105,6 +106,25 @@ def test_a_patch_with_compiled_python_fails(tmp_path, path):
     world.lane({"value.txt": "1\n", path: "forged"})
     code, result = world.run()
     assert code == 1 and result["verdict"] == "fail" and path in result["reason"]
+
+
+@pytest.mark.parametrize("path", ["app.abi3.so", "tests.py"])
+def test_a_patch_that_could_be_imported_instead_of_the_real_code_fails(tmp_path, path):
+    world = World(tmp_path)
+    world.lane({"value.txt": "1\n", path: "forged"})
+    code, result = world.run()
+    assert code == 1 and result["verdict"] == "fail" and path in result["reason"]
+
+
+@pytest.mark.parametrize("path,refused", [
+    ("calc/__init__.py", True), ("calc", True), ("pkg/util/core.py", True), ("tests.py", True),
+    ("x.cpython-312-x86_64-linux-gnu.so", True), ("x.pyc", True), ("calc.py", True),
+    ("calculator.py", False), ("pkg/utils.py", False), ("src/tests.py", False),
+])
+def test_what_may_not_be_in_a_patch(path, refused):
+    entries = ("calc.py", "pkg/util.py", "tests/")
+    pack = SimpleNamespace(protected=entries, is_repo_protected=lambda p: p == "calc.py" or p.startswith("tests/"))
+    assert verdict.off_limits(pack, path) is refused
 
 
 @pytest.mark.parametrize("patch", [None, b"not a patch\n", b""])
