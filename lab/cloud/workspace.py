@@ -162,7 +162,7 @@ class Workspace:
 
     def submit(self) -> dict:
         with self._lock:
-            patch, names, left_out = self._diff()
+            patch, names, left_out = self._diff(leave_out=True)
             ignored = self._git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
             partial = self.patch.with_suffix(".partial")
             partial.write_bytes(patch)
@@ -171,12 +171,12 @@ class Workspace:
                     "left_out": _names(left_out)}
 
     def snapshot(self) -> bytes:
-        """Every change since BASE, for a checkpoint; `restore` takes it back."""
+        """Every change since BASE but compiled Python, for a checkpoint; `restore` takes it back."""
         with self._lock:
             return self._diff()[0]
 
-    def _diff(self) -> tuple[bytes, bytes, bytes]:
-        """The patch, the files in it, and the changed files left out of it because the verifier would refuse them."""
+    def _diff(self, *, leave_out: bool = False) -> tuple[bytes, bytes, bytes]:
+        """The patch, the files in it, and, with `leave_out`, the changed files the verifier would refuse."""
         self._need_clone()
         self._own_checkout()
         # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
@@ -192,7 +192,8 @@ class Workspace:
         diff = ("diff", "--cached", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames")
         names = (*diff, "--name-only", "-z", self.base, "--")
         at_base = set(self._git("ls-tree", "-r", "--name-only", "-z", self.base).split(b"\0"))
-        left_out = b"".join(raw + b"\0" for raw in self._git(*names).split(b"\0")
+        refused = self._git(*names).split(b"\0") if leave_out else []
+        left_out = b"".join(raw + b"\0" for raw in refused
                             if raw and verdict.off_limits(self.pack, os.fsdecode(raw), existing=raw in at_base))
         if left_out:  # back to BASE in the index only: a model cannot undo a protected change, so it must not block
             listed = self.git_dir / "left-out"

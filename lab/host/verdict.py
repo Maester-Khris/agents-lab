@@ -151,11 +151,18 @@ def off_limits(pack, path: str, *, existing: bool = False) -> bool:
         return True
     if existing:
         return False
+    # `python -m` puts the repo first on the path, so a new root module can replace the test runner itself.
+    names = path.split("/")
+    top = names[0].removesuffix(".py")
+    if top in sys.stdlib_module_names and (names == [top + ".py"] or names[1:] == ["__init__.py"]):
+        return True
     for entry in map(posixpath.normpath, pack.protected):
         parts = entry.removesuffix(".py").split("/")
         # A module wins over a folder of its name that has no __init__.py, so check every folder above the entry too.
         folders = parts[:-1] if entry.endswith(".py") else parts
-        if any(path == "/".join(parts[:i]) + ".py" for i in range(1, len(folders) + 1)):
+        # An added __init__.py is as bad: it runs first and can swap in another module.
+        above = ["/".join(parts[:i]) for i in range(1, len(folders) + 1)]
+        if any(path in (folder + ".py", folder + "/__init__.py") for folder in above):
             return True
         if entry.endswith(".py"):  # and a package of the same name wins over the module
             if path == entry[:-3] or path.startswith(entry[:-3] + "/"):

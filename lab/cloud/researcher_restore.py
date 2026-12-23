@@ -37,7 +37,8 @@ def restore_workspace(spec: LaneSpec) -> None:
             continue
         resp = ev["response"]
         sha = resp.get("workspace_sha")
-        if sha is not None:
+        # A submit changes no file, and its patch may leave some out: the last write or run holds the whole checkout.
+        if sha is not None and resp.get("tool") != "submit":
             candidate = ev
 
     if candidate is None:

@@ -119,16 +119,24 @@ class TestChatApp(unittest.TestCase):
         self.assertIn("error", body2)
 
 
-# Runs app.py with every flush to disk noted in the file named by FLUSH_LOG.
+# Runs app.py, noting in FLUSH_LOG what each flushed file held. The note is written late, so a flush that happens
+# after the reply, or in the background, is not there yet when the reply arrives.
 NOTE_FLUSHES = """
-import os, runpy, sys
-def noted(real):
+import os, runpy, stat, sys, time
+def noted(real, log_path=os.environ.pop("FLUSH_LOG")):
     def flush(fd):
+        fd = fd if isinstance(fd, int) else fd.fileno()
         real(fd)
-        with open(os.environ["FLUSH_LOG"], "a") as log:
-            log.write("flushed\\n")
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            with open("/proc/self/fd/%d" % fd, "rb") as flushed:
+                held = flushed.read()
+            time.sleep(0.2)
+            with open(log_path, "ab") as log:
+                log.write(held)
     return flush
-os.fsync, os.fdatasync = noted(os.fsync), noted(os.fdatasync)
+for name in ("fsync", "fdatasync"):
+    if hasattr(os, name):
+        setattr(os, name, noted(getattr(os, name)))
 sys.argv = sys.argv[1:]
 sys.path.insert(0, os.path.dirname(sys.argv[0]))
 runpy.run_path(sys.argv[0], run_name="__main__")
@@ -144,7 +152,7 @@ class TestSavedTurns(unittest.TestCase):
         self.flush_log = Path(tmp.name) / "flushes"
         self.env = dict(os.environ, CHAT_DATA_DIR=str(Path(tmp.name) / "data"), FLUSH_LOG=str(self.flush_log))
 
-    def chat_once(self) -> dict:
+    def chat_once(self, message: str = "hi") -> dict:
         """Start the service, send one message, and kill it: nothing gets a chance to save on the way out."""
         port = find_free_port()
         base_url = f"http://127.0.0.1:{port}"
@@ -154,17 +162,19 @@ class TestSavedTurns(unittest.TestCase):
         )
         try:
             wait_for_health(base_url, proc)
-            data = json.dumps({"session": "kept", "message": "hi"}).encode("utf-8")
+            data = json.dumps({"session": "kept", "message": message}).encode("utf-8")
             with urllib.request.urlopen(urllib.request.Request(f"{base_url}/chat", data=data), timeout=10.0) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                reply = json.loads(resp.read().decode("utf-8"))
+            self.flushed = self.flush_log.read_bytes() if self.flush_log.is_file() else b""
+            return reply
         finally:
             proc.kill()
             proc.wait(timeout=5)
             proc.stderr.close()
 
     def test_a_turn_is_flushed_to_disk_before_the_reply(self) -> None:
-        self.chat_once()
-        self.assertTrue(self.flush_log.is_file(), "nothing was flushed to disk before the reply")
+        self.chat_once("flush-me-7f3a")  # the flush log is read after the reply, before anything else can happen
+        self.assertIn(b"flush-me-7f3a", self.flushed, "the message was not flushed to disk before the reply")
 
     def test_turns_are_counted_across_a_restart(self) -> None:
         self.assertEqual(self.chat_once()["turns"], 1)

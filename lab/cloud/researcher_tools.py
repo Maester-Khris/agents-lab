@@ -153,7 +153,8 @@ async def logged_tool_call(
     if name in CHANGES_FILES:
         # Checkpoint every mutating tool, even on unusable arguments or a failed call.
         try:
-            patch = spec.workspace.snapshot()
+            # A submit's checkpoint is the lane's patch, which leaves out what the verifier would refuse.
+            patch = spec.workspace.patch.read_bytes() if name == "submit" and ok else spec.workspace.snapshot()
         except (WorkspaceError, OSError) as err:
             ok, error, workspace_sha = False, str(err), "unavailable"
         else:

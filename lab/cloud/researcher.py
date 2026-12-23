@@ -56,7 +56,8 @@ class GraphState(TypedDict):
     route: str
     summary_text: str
     cap: str | None
-    changed: bool
+    tree: str  # hash of the checkout after the last write or run
+    submitted_tree: str | None
     reminded: bool
 
 
@@ -200,7 +201,7 @@ def build_graph(
         )
         if update["pending_calls"]:
             return {**update, "route": "run_tools"}
-        if not state["changed"] and not state["reminded"]:
+        if state["tree"] == _NO_CHANGE and not state["reminded"]:
             return {**update, "reminded": True, "route": "act"}
         return {**update, "after_submit": "self_check", "route": "submit"}
 
@@ -210,7 +211,8 @@ def build_graph(
         last_submit = state["last_submit"]
         dev_checks = dict(state["dev_checks"])
         prev_submit_ok = False
-        changed = state["changed"]
+        tree, submitted = state["tree"], state["submitted_tree"]
+        passed_now = False
         for call in state["pending_calls"]:
             if on_step is not None:
                 on_step(step)
@@ -219,9 +221,12 @@ def build_graph(
             )
             if resp["tool"] == "dev_check" and resp["ok"] and last_submit is not None:
                 _record_dev_check(dev_checks, last_submit.sha256, resp["result"])
+                passed_now = dev_checks.get(last_submit.sha256) == "passed"
             prev_submit_ok = resp["tool"] == "submit" and bool(resp["ok"])
-            if resp["workspace_sha"] not in (None, "unavailable"):  # logged, so a replay decides the same
-                changed = resp["workspace_sha"] != _NO_CHANGE
+            if resp["tool"] != "submit":  # all of this is logged, so a replay decides the same
+                tree = resp["workspace_sha"] or tree
+            elif resp["ok"]:
+                submitted = tree
             messages.append({
                 "role": "tool",
                 "tool_call_id": call["id"],
@@ -238,7 +243,10 @@ def build_graph(
             "last_submit": last_submit,
             "prev_submit_ok": prev_submit_ok,
             "dev_checks": dev_checks,
-            "changed": changed,
+            "tree": tree,
+            "submitted_tree": submitted,
+            # Passed, with nothing edited since it was submitted: more turns only spend the budget.
+            "route": "report" if passed_now and tree == submitted else "act",
         }
 
     async def submit(state: GraphState) -> dict:
@@ -258,6 +266,7 @@ def build_graph(
             "step": state["step"] + 1,
             "last_submit": last_submit,
             "prev_submit_ok": bool(resp["ok"]),
+            "submitted_tree": state["tree"] if resp["ok"] else state["submitted_tree"],
         }
 
     async def self_check(state: GraphState) -> dict:
@@ -291,7 +300,7 @@ def build_graph(
     builder.add_conditional_edges(
         "act", _route, {"act": "act", "run_tools": "run_tools", "submit": "submit", "report": "report", END: END}
     )
-    builder.add_edge("run_tools", "act")
+    builder.add_conditional_edges("run_tools", _route, {"act": "act", "report": "report"})
     builder.add_conditional_edges(
         "submit", lambda s: s["after_submit"], {"self_check": "self_check", "report": "report", END: END}
     )
@@ -428,7 +437,8 @@ async def run_lane(spec: LaneSpec) -> LaneResult:
                     "route": "act",
                     "summary_text": "",
                     "cap": None,
-                    "changed": False,
+                    "tree": _NO_CHANGE,
+                    "submitted_tree": None,
                     "reminded": False,
                 }
                 final = await graph.ainvoke(initial, config={"recursion_limit": 4 * spec.max_model_calls + 10})
