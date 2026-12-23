@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -43,6 +44,10 @@ async def _drive(director: Director) -> str:
     return status
 
 
+def _stop(number, _frame):
+    raise SystemExit(128 + number)
+
+
 def main(argv: list[str] | None = None, *, complete=None) -> int:
     args = _parser().parse_args(argv)
     work, store = args.work_dir.resolve(), MemoryStore()
@@ -62,6 +67,10 @@ def main(argv: list[str] | None = None, *, complete=None) -> int:
     except ValueError as err:
         print(err, file=sys.stderr)
         return 2
+    # By default these end the process without running `finally`, and the log would be lost with the money spent.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) == signal.SIG_DFL:  # nohup's ignored SIGHUP stays ignored
+            signal.signal(number, _stop)
     try:
         status = asyncio.run(_drive(director))
     finally:
