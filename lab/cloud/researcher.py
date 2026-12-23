@@ -212,7 +212,7 @@ def build_graph(
         dev_checks = dict(state["dev_checks"])
         prev_submit_ok = False
         tree, submitted = state["tree"], state["submitted_tree"]
-        passed_now = False
+        checked = False
         for call in state["pending_calls"]:
             if on_step is not None:
                 on_step(step)
@@ -221,7 +221,7 @@ def build_graph(
             )
             if resp["tool"] == "dev_check" and resp["ok"] and last_submit is not None:
                 _record_dev_check(dev_checks, last_submit.sha256, resp["result"])
-                passed_now = dev_checks.get(last_submit.sha256) == "passed"
+                checked = True
             prev_submit_ok = resp["tool"] == "submit" and bool(resp["ok"])
             if resp["tool"] != "submit":  # all of this is logged, so a replay decides the same
                 tree = resp["workspace_sha"] or tree
@@ -246,7 +246,8 @@ def build_graph(
             "tree": tree,
             "submitted_tree": submitted,
             # Passed, with nothing edited since it was submitted: more turns only spend the budget.
-            "route": "report" if passed_now and tree == submitted else "act",
+            "route": "report" if checked and tree == submitted
+            and dev_checks.get(last_submit.sha256) == "passed" else "act",
         }
 
     async def submit(state: GraphState) -> dict:

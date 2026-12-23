@@ -54,7 +54,8 @@ async def open_mcp_tools(workspace, *, dev_check: bool = True):
                 "type": "function",
                 "function": {
                     "name": "dev_check",
-                    "description": "Grade the last submitted patch with the dev check.",
+                    "description": "Grade the last submitted patch with the dev check. A pass ends your work, so submit and "
+                    "check only when the change is complete.",
                     "parameters": {"type": "object", "properties": {}},
                 },
             })
