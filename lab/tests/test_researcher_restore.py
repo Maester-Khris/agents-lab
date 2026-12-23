@@ -150,3 +150,13 @@ def test_only_this_lanes_finished_events_count_spilled_or_not(tmp_path):
     spec.workspace.write("src/app.py", "v3\n")
     restore_workspace(spec)
     assert read(spec) == "v2\n"
+
+
+def test_a_submitted_patch_is_not_what_a_resume_restores(tmp_path):
+    """The patch can leave files out; the last write or run holds the whole checkout."""
+    spec = make_spec(tmp_path)
+    sha = saved(spec, 1, "whole\n")
+    logged(spec, CLONE, ("write", True, sha), ("submit", True, hashlib.sha256(b"less").hexdigest()))
+    spec.workspace.write("src/app.py", "later\n")
+    restore_workspace(spec)
+    assert read(spec) == "whole\n"

@@ -312,8 +312,7 @@ def test_a_snapshot_restores_the_checkout_on_a_fresh_disk(ws, brief_dir, tmp_pat
     other = Workspace(brief_dir, tmp_path / "other", runner=fake_runner)
     other.restore(saved)
     assert other.read("src/app.py") == "print('v2')\n" and other.read("added.txt") == "new\n"
-    # a change to a protected path is not part of a snapshot: the file comes back as it was
-    assert (other.repo / "tests/test_app.py").exists() and other.snapshot() == saved
+    assert not (other.repo / "tests/test_app.py").exists() and other.snapshot() == saved
 
 
 def test_restore_drops_later_edits_even_from_locked_folders(ws):
@@ -376,8 +375,10 @@ def test_submit_leaves_out_what_the_verifier_would_refuse_and_says_so(ws):
     result = ws.submit()
     assert result["files"] == ["src/app.py"]
     assert result["left_out"] == ["src/m*.so", "tests.py", "tests/t.py"]
-    for patch in (ws.patch.read_bytes(), ws.snapshot()):  # a lane's patch is its checkpoint
-        assert b"src/app.py" in patch and b"tests" not in patch and b".so" not in patch
+    patch = ws.patch.read_bytes()
+    assert b"src/app.py" in patch and b"tests" not in patch and b".so" not in patch
+    saved = ws.snapshot()  # a checkpoint keeps every file: a resume must find the checkout as it was
+    assert b"src/app.py" in saved and b"tests/t.py" in saved and b"tests.py" in saved and b".so" in saved
     assert ws.run("cat tests/t.py")["stdout"] == "cheat\n"  # the checkout itself is not touched
 
 

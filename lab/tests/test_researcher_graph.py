@@ -46,13 +46,14 @@ def test_the_happy_path(tmp_path):
 
 @pytest.mark.parametrize("passed,word", [(True, "passed"), (False, "failed")])
 def test_self_check_can_grade_and_the_summary_says_what_happened(tmp_path, passed, word):
-    spec, _, result = lane(tmp_path, ["p", CLONE, write(), "done", DEV, "done", "ok", "all good"], passed=passed)
-    assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit", "dev_check", "submit"]
+    rest = ["all good"] if passed else ["done", "ok", "all good"]
+    spec, _, result = lane(tmp_path, ["p", CLONE, write(), "done", DEV, *rest], passed=passed)
+    assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit", "dev_check"] + ([] if passed else ["submit"])
     assert result.summary == f"dev_check: {word}\nall good" and result.outcome == "completed"
 
 
 def test_a_pass_on_an_earlier_patch_is_not_claimed_for_the_final_one(tmp_path):
-    _, _, result = lane(tmp_path, ["p", CLONE, write(), "done", DEV, write("print('v3')\n"), "done", "ok",
+    _, _, result = lane(tmp_path, ["p", CLONE, write(), "done", [DEV, write("print('v3')\n")], "done", "ok",
                                    "all passed"])
     assert result.summary.startswith("dev_check: not run on this patch\n")
 
@@ -184,3 +185,31 @@ def test_near_the_token_ceiling_the_lane_still_reports(tmp_path):
 def test_the_model_is_told_where_its_commands_run(tmp_path):
     _, model, _ = lane(tmp_path, list(HAPPY))
     assert "do not cd" in model.calls[0]["messages"][1]["content"]
+
+
+SUBMIT = {"name": "submit", "args": {}}
+
+
+@pytest.mark.parametrize("checked", [[SUBMIT, DEV], [[SUBMIT, DEV]]], ids=["two-replies", "one-reply"])
+def test_a_passing_dev_check_on_the_submitted_work_ends_the_lane(tmp_path, checked):
+    spec, _, result = lane(tmp_path, [CLONE, write(), *checked, "report"])
+    assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit", "dev_check"]
+    assert result.summary == "dev_check: passed\nreport" and result.cap is None and result.patch_bytes > 0
+
+
+@pytest.mark.parametrize("turns", [
+    [SUBMIT, write("v3\n"), DEV],  # an edit that was not submitted when the check passed
+    [SUBMIT, [DEV, write("v3\n")]],  # an edit right after it
+], ids=["before", "after"])
+def test_a_passing_check_does_not_end_a_lane_with_unsubmitted_work(tmp_path, turns):
+    spec, _, result = lane(tmp_path, [CLONE, write(), *turns, "done", "ok", "report"])
+    assert [t for _, t in tool_steps(spec)][-1] == "submit" and result.outcome == "completed"
+    assert b"+v3" in open(result.patch_path, "rb").read()
+
+
+def test_the_lane_patch_leaves_out_what_the_checkpoints_keep(tmp_path):
+    touch = {"name": "run", "args": {"command": "mkdir -p tests && echo x > tests/t.py"}}
+    spec, _, result = lane(tmp_path, [CLONE, write(), touch, "done", "ok", "report"])
+    patch = open(result.patch_path, "rb").read()
+    assert b"src/app.py" in patch and b"tests/t.py" not in patch
+    assert b"tests/t.py" in (spec.lane_root / "checkpoints" / "step-5.patch").read_bytes()

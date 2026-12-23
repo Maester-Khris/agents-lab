@@ -27,7 +27,7 @@ def lane_script(value):
     """plan, clone, write, run, stop (submits), self-check with dev_check, stop (submits), fine, report."""
     return ["plan", {"name": "clone", "args": {}}, write(value),
             {"name": "run", "args": {"command": "cat value.txt"}}, "done",
-            {"name": "dev_check", "args": {}}, "done", "fine", f"set it to {value}"]
+            {"name": "dev_check", "args": {}}, f"set it to {value}"]
 
 
 class World:
@@ -76,7 +76,7 @@ def test_a_run_from_start_to_verdict(tmp_path, values, status):
     world.check_lanes()
     assert len(world.events("verifier-final")) == 1 and len(world.events("verifier-dev")) == 2
     totals = world.store.totals("r")
-    assert totals["model_calls"] == len(world.model.calls) == 18 and 0 < totals["spent_micro_usd"] < 10**6
+    assert totals["model_calls"] == len(world.model.calls) == 14 and 0 < totals["spent_micro_usd"] < 10**6
     shown = json.dumps(world.model.calls) + json.dumps(world.store.get("r")["task"])
     assert "score.py" not in shown and "min_gain" not in shown
 

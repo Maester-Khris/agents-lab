@@ -182,3 +182,14 @@ def test_a_faster_service_that_loses_something_fails_the_repo_tests(fresh_repo, 
     app.write_text(text.replace(old, new).replace("def get_data_dir", "COUNTS = {}\n\n\ndef get_data_dir"))
     done = run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], fresh_repo)
     assert done.returncode != 0 and "Ran " in done.stderr, done.stderr
+
+
+def test_one_flush_at_startup_does_not_count_as_saving_the_messages(fresh_repo):
+    app = fresh_repo / "app.py"
+    text = app.read_text().replace("os.fsync(fh.fileno())", "pass")
+    old = "    get_data_dir()\n    server ="
+    assert text.count(old) == 1
+    app.write_text(text.replace(old, "    with open(get_data_dir() / 'boot', 'w') as boot:\n"
+                                     "        os.fsync(boot.fileno())\n    server ="))
+    done = run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], fresh_repo)
+    assert done.returncode != 0 and "Ran " in done.stderr, done.stderr
