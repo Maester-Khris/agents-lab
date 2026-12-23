@@ -1,6 +1,6 @@
 {
   "name": "llm-chat-blocking",
-  "goal": "Improve multiple system metrics of this chat service, such as latency and throughput, without changing what it returns.",
+  "goal": "Improve multiple system metrics of this chat service, such as latency and throughput, without changing what it returns, also after a restart, or how safely it stores what it was sent.",
   "repo": {"path": "repo"},
   "protected": ["tests/", "llm_client.py", "scripts/"],
   "check": {

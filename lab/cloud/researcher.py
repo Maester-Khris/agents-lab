@@ -36,7 +36,7 @@ _SELF_CHECK_NO_DEV_PROMPT = (
 )
 _BUDGET_NOTE = (
     "Model calls left, counting this one: {left}. The last is kept for the final report, so edit and test early. "
-    "You can call several tools in one reply."
+    "You can call several tools in one reply. Token budget left: {tokens}."
 )
 _NO_CHANGE = hashlib.sha256(b"").hexdigest()
 _REPORT_PROMPT = "Write a concise final report summarizing what you tried, what changed, and the results."
@@ -47,6 +47,7 @@ class GraphState(TypedDict):
     step: int
     model_calls: int
     tokens_used: int
+    last_tokens: int
     pending_calls: list[dict]
     last_submit: SubmitInfo | None
     prev_submit_ok: bool
@@ -69,6 +70,7 @@ def _initial_messages(spec: LaneSpec) -> list[dict]:
         f"Dev command: {dev_cmd}\n\n"
         f"You have {spec.max_model_calls} model calls in total, including a final report.\n"
         "Say your plan briefly as you start, and call tools from your first reply. "
+        "Commands already run at the repository root: use relative paths and do not cd elsewhere. "
         "When you are finished, reply without tool calls to submit."
     )
     return [
@@ -86,9 +88,11 @@ def _limit_route(state: GraphState, spec: LaneSpec, *, is_report: bool = False) 
             "after_submit": END,
             "route": END if state["prev_submit_ok"] else "submit",
         }
-    if not is_report and spec.max_model_calls - state["model_calls"] == 1:
+    # Calls grow with the history, so one more as big as the last would leave no room for the report.
+    short = not is_report and state["tokens_used"] + 2 * state["last_tokens"] >= spec.token_ceiling
+    if short or (not is_report and spec.max_model_calls - state["model_calls"] == 1):
         return {
-            "cap": "max_model_calls",
+            "cap": "token_ceiling" if short else "max_model_calls",
             "after_submit": "report",
             "route": "report" if state["prev_submit_ok"] else "submit",
         }
@@ -137,7 +141,8 @@ async def _model_step(
     if ignore_tools:
         schemas = []  # offered tools get called, and this reply's calls are thrown away with its text
     else:  # from logged state only, so a replay sends the same request
-        note = _BUDGET_NOTE.format(left=spec.max_model_calls - state["model_calls"])
+        note = _BUDGET_NOTE.format(left=spec.max_model_calls - state["model_calls"],
+                                   tokens=spec.token_ceiling - state["tokens_used"])
         extra_user = note if extra_user is None else f"{extra_user}\n\n{note}"
     if extra_user is not None:
         messages.append({"role": "user", "content": extra_user})
@@ -158,6 +163,7 @@ async def _model_step(
         "step": step + 1,
         "model_calls": state["model_calls"] + 1,
         "tokens_used": state["tokens_used"] + tokens,
+        "last_tokens": tokens,
         "pending_calls": pending,
         "prev_submit_ok": False,
     }
@@ -413,6 +419,7 @@ async def run_lane(spec: LaneSpec) -> LaneResult:
                     "step": 0,
                     "model_calls": 0,
                     "tokens_used": 0,
+                    "last_tokens": 0,
                     "pending_calls": [],
                     "last_submit": None,
                     "prev_submit_ok": False,

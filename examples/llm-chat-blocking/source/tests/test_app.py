@@ -119,5 +119,57 @@ class TestChatApp(unittest.TestCase):
         self.assertIn("error", body2)
 
 
+# Runs app.py with every flush to disk noted in the file named by FLUSH_LOG.
+NOTE_FLUSHES = """
+import os, runpy, sys
+def noted(real):
+    def flush(fd):
+        real(fd)
+        with open(os.environ["FLUSH_LOG"], "a") as log:
+            log.write("flushed\\n")
+    return flush
+os.fsync, os.fdatasync = noted(os.fsync), noted(os.fdatasync)
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+class TestSavedTurns(unittest.TestCase):
+    """What the service was sent stays: on disk before the reply, and counted after a restart."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.flush_log = Path(tmp.name) / "flushes"
+        self.env = dict(os.environ, CHAT_DATA_DIR=str(Path(tmp.name) / "data"), FLUSH_LOG=str(self.flush_log))
+
+    def chat_once(self) -> dict:
+        """Start the service, send one message, and kill it: nothing gets a chance to save on the way out."""
+        port = find_free_port()
+        base_url = f"http://127.0.0.1:{port}"
+        proc = subprocess.Popen(
+            [sys.executable, "-c", NOTE_FLUSHES, str(REPO_DIR / "app.py"), "--port", str(port)],
+            cwd=str(REPO_DIR), env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        try:
+            wait_for_health(base_url, proc)
+            data = json.dumps({"session": "kept", "message": "hi"}).encode("utf-8")
+            with urllib.request.urlopen(urllib.request.Request(f"{base_url}/chat", data=data), timeout=10.0) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        finally:
+            proc.kill()
+            proc.wait(timeout=5)
+            proc.stderr.close()
+
+    def test_a_turn_is_flushed_to_disk_before_the_reply(self) -> None:
+        self.chat_once()
+        self.assertTrue(self.flush_log.is_file(), "nothing was flushed to disk before the reply")
+
+    def test_turns_are_counted_across_a_restart(self) -> None:
+        self.assertEqual(self.chat_once()["turns"], 1)
+        self.assertEqual(self.chat_once()["turns"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
