@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Run one task pack on this machine: director and researchers in one process, to a verdict.
+
+The run log is in memory, so a run cannot be resumed from another process; it is written to WORK/run.json at the end,
+also after a crash. LiteLLM reads the model provider's key from the environment; there is no option for it.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+from contract import Model  # first: it puts the host and wrapper folders on the path
+import brief
+import taskpack
+from director_adk import Director
+from director_start import DirectorConfig
+from researcher import run_lane
+from runlog import FINAL, MemoryStore
+from verifier import Verifier
+
+RUN_ID = "local"
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run a task pack locally, to a verdict.")
+    parser.add_argument("pack_dir", type=Path)
+    parser.add_argument("work_dir", type=Path, help="new or empty, outside the pack")
+    parser.add_argument("--model", required=True, help="LiteLLM model name")
+    parser.add_argument("--base-url", required=True)
+    for name, kind in (("max-output-tokens", int), ("in-usd-per-1m", float), ("out-usd-per-1m", float),
+                       ("max-usd", float), ("max-model-calls", int), ("token-ceiling", int)):
+        parser.add_argument(f"--{name}", type=kind, required=True)  # no defaults: each one bounds what a run can cost
+    return parser
+
+
+async def _drive(director: Director) -> str:
+    status = "running"
+    while status not in FINAL:
+        status = await director.tick(RUN_ID, 0)
+    return status
+
+
+def main(argv: list[str] | None = None, *, complete=None) -> int:
+    args = _parser().parse_args(argv)
+    work, store = args.work_dir.resolve(), MemoryStore()
+    out = work / "pack"
+    try:
+        model = Model(args.model, args.base_url, args.max_output_tokens,
+                      round(args.in_usd_per_1m * 1e6), round(args.out_usd_per_1m * 1e6))
+        config = DirectorConfig(round(args.max_usd * 1e6), args.max_model_calls, model, args.token_ceiling,
+                                out / "brief", work / "lanes", complete=complete)
+        if work.exists() and any(work.iterdir()):
+            raise ValueError(f"work folder must be empty: {work}")
+        brief.split(args.pack_dir, out)
+        director = Director(store, config, run_lane=run_lane,
+                            verifier_factory=lambda run_id, **kw: Verifier(out / "holdout", out / "brief" / "repo.bundle",
+                                                                           store, run_id, **kw))
+        director.start(RUN_ID, taskpack.load(out / "brief"))
+    except ValueError as err:
+        print(err, file=sys.stderr)
+        return 2
+    try:
+        status = asyncio.run(_drive(director))
+    finally:
+        log = {"run": store.get(RUN_ID), "totals": store.totals(RUN_ID), "events": store.events(RUN_ID)}
+        (work / "run.json").write_text(json.dumps(log, indent=1) + "\n", encoding="utf-8")
+    totals = log["totals"]
+    print(f"{status}: {totals['model_calls']} model calls, {totals['spent_micro_usd'] / 1e6:.4f} USD counted, "
+          f"log in {work / 'run.json'}")
+    return 0 if status == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
