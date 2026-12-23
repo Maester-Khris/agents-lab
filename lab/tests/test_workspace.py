@@ -359,3 +359,21 @@ def test_snapshots_name_objects_in_full_and_a_dead_lock_is_cleared(ws, tmp_path)
     (tmp_path / "ws" / "git" / "HEAD.lock").write_text("")
     ws.restore(saved)
     assert ws.snapshot() == saved
+
+
+def test_compiled_python_files_stay_out_of_the_patch(ws):
+    ws.run("mkdir -p tests/__pycache__ __pycache__ && echo x > tests/__pycache__/t.pyc && echo x > __pycache__/m.pyc"
+           " && echo x > stray.pyc && printf '!*.pyc\\n!__pycache__/\\n' > .gitignore")
+    assert ws.submit()["files"] == [".gitignore"]
+    assert b".pyc b/" not in ws.snapshot()
+
+
+def test_submit_refuses_changes_to_protected_paths_and_keeps_the_last_patch(ws):
+    ws.write("src/app.py", "good\n")
+    ws.submit()
+    good = ws.patch.read_bytes()
+    ws.run("mkdir -p tests && echo cheat > tests/t.py")
+    with pytest.raises(WorkspaceError, match="tests/t.py"):
+        ws.submit()
+    assert ws.patch.read_bytes() == good
+    assert b"tests/t.py" in ws.snapshot()  # a checkpoint still holds the checkout as it is

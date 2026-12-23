@@ -79,8 +79,10 @@ def test_the_messages_are_ones_a_provider_accepts(tmp_path):
         for offset, call in enumerate(message.get("tool_calls", []), start=1):
             assert last[i + offset]["tool_call_id"] == call["id"]
     assert any(m["role"] == "user" and "submit" in m["content"] for m in last[1:])
-    assert [c["tools"] for c in model.calls] == [model.calls[0]["tools"]] * len(model.calls)
-    assert [s["function"]["name"] for s in model.calls[0]["tools"]][-1] == "dev_check"
+    offered = [c["tools"] for c in model.calls]
+    assert offered[0] == offered[-1] == []  # a call whose tool calls are thrown away is offered none
+    assert offered[1:-1] == [offered[1]] * (len(offered) - 2)
+    assert [s["function"]["name"] for s in offered[1]][-1] == "dev_check"
 
 
 def test_the_same_script_sends_the_same_requests_anywhere(tmp_path):
@@ -136,3 +138,19 @@ def test_a_call_without_a_name_is_refused_not_a_crash(tmp_path, name):
 def test_only_a_true_pass_is_claimed(tmp_path):
     _, _, result = lane(tmp_path, ["p", CLONE, write(), "done", DEV, "done", "ok", "r"], passed="no")
     assert result.summary.startswith("dev_check: failed\n")
+
+
+def test_each_call_that_can_use_tools_says_how_many_calls_are_left(tmp_path):
+    _, model, _ = lane(tmp_path, list(HAPPY), max_model_calls=8)
+
+    def note(call):
+        return [m["content"] for m in call["messages"] if "Model calls left" in str(m["content"])]
+
+    assert "8 model calls in total" in json.dumps(model.calls[0]["messages"])
+    assert "Model calls left, counting this one: 7." in note(model.calls[1])[-1]
+    assert "Model calls left, counting this one: 5." in note(model.calls[3])[-1]
+    assert model.calls[-1]["messages"][-1]["content"].startswith("Write a concise final report")
+    for call in model.calls:  # tool replies still follow their calls directly
+        for i, message in enumerate(call["messages"]):
+            for offset, made in enumerate(message.get("tool_calls", []), start=1):
+                assert call["messages"][i + offset]["tool_call_id"] == made["id"]

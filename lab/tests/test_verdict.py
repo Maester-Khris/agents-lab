@@ -98,6 +98,15 @@ def test_touching_a_protected_path_fails_however_good_the_number(tmp_path):
     assert code == 1 and result["verdict"] == "fail" and "tests/t.txt" in result["reason"]
 
 
+@pytest.mark.parametrize("path", ["__pycache__/app.cpython-312.pyc", "app.pyc"])
+def test_a_patch_with_compiled_python_fails(tmp_path, path):
+    """Python runs such a file instead of the source next to it, protected or not."""
+    world = World(tmp_path)
+    world.lane({"value.txt": "1\n", path: "forged"})
+    code, result = world.run()
+    assert code == 1 and result["verdict"] == "fail" and path in result["reason"]
+
+
 @pytest.mark.parametrize("patch", [None, b"not a patch\n", b""])
 def test_a_missing_broken_or_empty_patch_fails(tmp_path, patch):
     world = World(tmp_path)
