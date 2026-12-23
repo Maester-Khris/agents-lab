@@ -168,3 +168,17 @@ def test_a_response_that_repeats_a_header_fails_the_bench(built, fresh_repo):
     app.write_text(changed)
     code, result = bench(built, fresh_repo)
     assert code != 0 and result["ok"] is False
+
+
+@pytest.mark.parametrize("old,new", [
+    ("return sum(1 for _ in fh)", "COUNTS[session] = COUNTS.get(session, 0) + 1\n        return COUNTS[session]"),
+    ("os.fsync(fh.fileno())", "pass"),
+], ids=["turns-kept-in-memory", "no-fsync"])
+def test_a_faster_service_that_loses_something_fails_the_repo_tests(fresh_repo, old, new):
+    """Both passed the first real verdict: the count restarted at 1, and a saved turn was no longer flushed."""
+    app = fresh_repo / "app.py"
+    text = app.read_text()
+    assert text.count(old) == 1
+    app.write_text(text.replace(old, new).replace("def get_data_dir", "COUNTS = {}\n\n\ndef get_data_dir"))
+    done = run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], fresh_repo)
+    assert done.returncode != 0 and "Ran " in done.stderr, done.stderr

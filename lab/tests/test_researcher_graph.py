@@ -112,7 +112,8 @@ def test_fewer_than_two_calls_is_refused_before_anything(tmp_path):
 
 
 def test_the_token_ceiling_submits_without_another_call_and_replays(tmp_path):
-    spec, model, result = lane(tmp_path, ["p", [CLONE, write()]], token_ceiling=150)
+    big = {"tool_calls": [CLONE, write()], "usage": {"prompt_tokens": 900, "completion_tokens": 100}}
+    spec, model, result = lane(tmp_path, ["p", big], token_ceiling=500)
     assert (result.outcome, result.cap) == ("completed", "token_ceiling") and len(model.calls) == 2
     assert [t for _, t in tool_steps(spec)] == ["clone", "write", "submit"] and result.patch_bytes > 0
     assert result.summary.endswith("token ceiling reached")
@@ -170,3 +171,16 @@ def test_a_reply_without_tools_is_reminded_once_while_nothing_has_changed(tmp_pa
 def test_no_reminder_once_something_has_changed(tmp_path):
     _, model, _ = lane(tmp_path, [CLONE, write(), "done", "ok", "report"])
     assert len(model.calls) == 5 and not reminded(model.calls[-1])
+
+
+def test_near_the_token_ceiling_the_lane_still_reports(tmp_path):
+    """Each call resends the history, so another one as big as the last would leave nothing for the report."""
+    _, model, result = lane(tmp_path, ["p", [CLONE, write()], "what I did"], token_ceiling=400)
+    assert (result.outcome, result.cap) == ("completed", "token_ceiling") and len(model.calls) == 3
+    assert result.summary.endswith("what I did") and result.patch_bytes > 0
+    assert "Token budget left: 299." in model.calls[1]["messages"][-1]["content"]
+
+
+def test_the_model_is_told_where_its_commands_run(tmp_path):
+    _, model, _ = lane(tmp_path, list(HAPPY))
+    assert "do not cd" in model.calls[0]["messages"][1]["content"]
