@@ -379,3 +379,15 @@ def test_submit_leaves_out_what_the_verifier_would_refuse_and_says_so(ws):
     for patch in (ws.patch.read_bytes(), ws.snapshot()):  # a lane's patch is its checkpoint
         assert b"src/app.py" in patch and b"tests" not in patch and b".so" not in patch
     assert ws.run("cat tests/t.py")["stdout"] == "cheat\n"  # the checkout itself is not touched
+
+
+def test_an_existing_file_named_like_a_protected_folder_can_still_change(tmp_path):
+    from conftest import make_pack
+    pack = make_pack(tmp_path / "pack")
+    make_repo(pack / "repo", {"tests.py": "v1\n"})
+    brief.split(pack, tmp_path / "out")
+    w = Workspace(tmp_path / "out" / "brief", tmp_path / "ws", runner=fake_runner)
+    w.clone()
+    w.write("tests.py", "v2\n")
+    out = w.submit()
+    assert (out["files"], out["left_out"]) == (["tests.py"], [])

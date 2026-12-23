@@ -119,12 +119,19 @@ def test_a_patch_that_could_be_imported_instead_of_the_real_code_fails(tmp_path,
 @pytest.mark.parametrize("path,refused", [
     ("calc/__init__.py", True), ("calc", True), ("pkg/util/core.py", True), ("tests.py", True),
     ("x.cpython-312-x86_64-linux-gnu.so", True), ("x.pyc", True), ("calc.py", True),
-    ("calculator.py", False), ("pkg/utils.py", False), ("src/tests.py", False),
+    ("pkg.py", True), ("calculator.py", False), ("pkg/utils.py", False), ("src/tests.py", False),
 ])
 def test_what_may_not_be_in_a_patch(path, refused):
     entries = ("calc.py", "pkg/util.py", "tests/")
     pack = SimpleNamespace(protected=entries, is_repo_protected=lambda p: p == "calc.py" or p.startswith("tests/"))
     assert verdict.off_limits(pack, path) is refused
+
+
+def test_a_file_that_was_already_there_may_change_whatever_its_name():
+    pack = SimpleNamespace(protected=("data/", "x.py"), is_repo_protected=lambda p: p.startswith("data/"))
+    assert not verdict.off_limits(pack, "data.py", existing=True) and verdict.off_limits(pack, "data.py")
+    assert not verdict.off_limits(pack, "x/__init__.py", existing=True)
+    assert verdict.off_limits(pack, "data/a.py", existing=True) and verdict.off_limits(pack, "a.so", existing=True)
 
 
 @pytest.mark.parametrize("patch", [None, b"not a patch\n", b""])
