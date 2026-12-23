@@ -191,8 +191,9 @@ class Workspace:
         self._git("add", "-A", "--", ".", *_COMPILED)
         diff = ("diff", "--cached", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames")
         names = (*diff, "--name-only", "-z", self.base, "--")
+        at_base = set(self._git("ls-tree", "-r", "--name-only", "-z", self.base).split(b"\0"))
         left_out = b"".join(raw + b"\0" for raw in self._git(*names).split(b"\0")
-                            if raw and verdict.off_limits(self.pack, os.fsdecode(raw)))
+                            if raw and verdict.off_limits(self.pack, os.fsdecode(raw), existing=raw in at_base))
         if left_out:  # back to BASE in the index only: a model cannot undo a protected change, so it must not block
             listed = self.git_dir / "left-out"
             listed.write_bytes(left_out)

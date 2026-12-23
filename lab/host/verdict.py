@@ -144,16 +144,22 @@ def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
     return subprocess.run(cmd, env=env, capture_output=True, stdin=subprocess.DEVNULL)
 
 
-def off_limits(pack, path: str) -> bool:
-    """True for a file no patch may change: protected, compiled, or one Python would import instead of protected code."""
+def off_limits(pack, path: str, *, existing: bool = False) -> bool:
+    """True for a file no patch may change: protected, compiled, or one Python would import instead of protected code.
+    `existing`: the file is in BASE already, so it is no newcomer standing in for anything."""
     if pack.is_repo_protected(path) or path.endswith((".pyc", ".pyo", ".so", ".pyd")):
         return True
+    if existing:
+        return False
     for entry in map(posixpath.normpath, pack.protected):
-        if entry.endswith(".py"):  # a package of the same name wins over the module
+        parts = entry.removesuffix(".py").split("/")
+        # A module wins over a folder of its name that has no __init__.py, so check every folder above the entry too.
+        folders = parts[:-1] if entry.endswith(".py") else parts
+        if any(path == "/".join(parts[:i]) + ".py" for i in range(1, len(folders) + 1)):
+            return True
+        if entry.endswith(".py"):  # and a package of the same name wins over the module
             if path == entry[:-3] or path.startswith(entry[:-3] + "/"):
                 return True
-        elif path == entry + ".py":  # and a module wins over a folder without __init__.py
-            return True
     return False
 
 
@@ -432,7 +438,7 @@ def grade(
                 changed=changed,
             )
 
-        shadows = [p for p in changed if off_limits(pack, p)]
+        shadows = [p for p in changed if off_limits(pack, p, existing=p in before)]
         if shadows:
             return _make_verdict("fail", f"file(s) Python could load instead of the real code: {', '.join(shadows)}",
                                  min_gain, changed=changed)
