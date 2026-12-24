@@ -37,6 +37,8 @@ OUTPUT_TAIL = 1_000_000
 # Candidate code chooses what a verdict quotes, and the verdict is stored: keep it small.
 REASON_LIMIT, CHANGED_LIMIT, PATH_LIMIT = 4_000, 100, 500
 FILE_LIMIT = 256 * 1024 * 1024
+# Where the sandbox's Python may be, first match wins: the python:slim image keeps it in /usr/local/bin.
+PYTHON_PATHS = ("/usr/bin/python3", "/usr/local/bin/python3")
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -186,6 +188,7 @@ def _run_sandboxed(
     """
     # Read BWRAP at call time so tests can monkeypatch verdict.BWRAP.
     chdir = "/pack" if hidden_dir is not None else "/pack/repo"
+    python = next((p for p in PYTHON_PATHS if os.path.exists(p)), PYTHON_PATHS[0])
     cmd = [
         BWRAP,
         "--unshare-all",
@@ -200,7 +203,8 @@ def _run_sandboxed(
         "--dev", "/dev",
         "--tmpfs", "/tmp",
         "--dir", "/tmp/bin",
-        "--symlink", "/usr/bin/python3", "/tmp/bin/python",
+        "--symlink", python, "/tmp/bin/python",
+        "--symlink", python, "/tmp/bin/python3",
         "--dir", "/pack",
         "--bind", str(repo_dir.resolve()), "/pack/repo",
     ]
