@@ -1,4 +1,5 @@
 """Before a run starts, the sandbox must show that it runs Python and keeps the harness out of reach."""
+import json
 import socket
 import subprocess
 import sys
@@ -84,3 +85,70 @@ def test_it_runs_as_a_script_the_way_the_job_starts_it(tmp_path):
     done = subprocess.run([sys.executable, str(LAB / "cloud" / "selfcheck.py")], cwd=tmp_path,
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+WRAPPER = """#!{python}
+import os, sys
+args = sys.argv[1:]
+for old in {drop!r}:
+    i = next(i for i in range(len(args)) if args[i:i + len(old)] == old)
+    del args[i:i + len(old)]
+i = args.index("/usr/bin/prlimit")
+args[i:i] = {add!r}
+os.execv("/usr/bin/bwrap", ["bwrap", *args])
+"""
+
+
+@pytest.mark.parametrize("drop, add, expected", [
+    ([], ["--ro-bind", "/var", "/var"], "unexpected entries in its root: var"),
+    ([], ["--share-net"], "network namespace"),
+    ([["--unshare-all"], ["--proc", "/proc"]],
+     ["--unshare-user", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/proc", "/proc"],
+     "process namespace"),
+    ([], ["--bind", "/usr", "/usr"], "/usr is writable"),
+])
+def test_a_weakened_sandbox_is_reported(tmp_path, monkeypatch, drop, add, expected):
+    wrapper = tmp_path / "bwrap"
+    wrapper.write_text(WRAPPER.format(python=sys.executable, drop=drop, add=add))
+    wrapper.chmod(0o755)
+    monkeypatch.setattr(verdict, "BWRAP", str(wrapper))
+    monkeypatch.setattr(selfcheck, "NETWORK_TARGETS", ())  # no target answers: the namespaces must still tell
+    assert expected in "\n".join(selfcheck.problems())
+
+
+def test_the_planted_file_is_outside_what_the_sandbox_covers_anyway():
+    """A file under /tmp is hidden by the sandbox's own /tmp even when the rest of the host is bound in."""
+    seen = []
+
+    def record(command, repo_dir, *, timeout):
+        seen.append(command)
+        return 1, "", "", False
+
+    selfcheck.problems(run=record)
+    assert "/var/tmp/selfcheck-" in seen[0]
+
+
+@pytest.fixture(scope="module")
+def clean_run():
+    """What a sound sandbox answers, to be spoiled one way at a time."""
+    seen = []
+
+    def record(command, repo_dir, *, timeout):
+        seen.append(verdict._run_sandboxed(command, repo_dir, timeout=timeout))
+        return seen[0]
+
+    assert selfcheck.problems(run=record) == []
+    return seen[0]
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda code, out, err: (1, out, err, False),
+    lambda code, out, err: (code, out, err, True),
+    lambda code, out, err: (code, "{}\n", err, False),
+    lambda code, out, err: (code, json.dumps({**json.loads(out), "network": []}), err, False),
+    lambda code, out, err: (code, json.dumps({**json.loads(out), "env": None}), err, False),
+    lambda code, out, err: (code, json.dumps({**json.loads(out), "root": "usr"}), err, False),
+])
+def test_a_clean_report_counts_only_from_a_probe_that_finished_properly(clean_run, spoil):
+    code, out, err, _ = clean_run
+    assert selfcheck.problems(run=lambda command, repo_dir, *, timeout: spoil(code, out, err))
