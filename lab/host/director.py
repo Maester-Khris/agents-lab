@@ -336,6 +336,7 @@ def call_agy(pack: Path, model: str, timeout: int = 600, prompt: str | None = No
             capture_output=True,
             text=True,
             timeout=timeout,
+            env={},  # bwrap stays on inside the sandbox: whatever it is started with can be read there, in /proc
         )
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return None

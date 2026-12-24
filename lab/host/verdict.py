@@ -190,7 +190,7 @@ def _run_sandboxed(
     chdir = "/pack" if hidden_dir is not None else "/pack/repo"
     python = next((p for p in PYTHON_PATHS if os.path.exists(p)), PYTHON_PATHS[0])
     cmd = [
-        BWRAP,
+        shutil.which(BWRAP) or BWRAP,  # resolved here, because bwrap gets no PATH of its own
         "--unshare-all",
         "--die-with-parent",
         "--new-session",
@@ -221,11 +221,13 @@ def _run_sandboxed(
     # No input: the caller's stdin may be a protocol channel. Output goes through pipes, so the run cannot go back and
     # change what was already printed, and only the end of each stream is kept in memory.
     # bwrap reports on its own descriptor, closed to the command: no "exit-code" record means the sandbox never started it.
+    # It also gets no environment: it stays on as the sandbox's first process, where a command can read in /proc whatever
+    # it was started with, keys included. `--clearenv` only clears what the command itself inherits.
     status_read, status_write = os.pipe()
     cmd[1:1] = ["--json-status-fd", str(status_write)]
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                pass_fds=(status_write,), start_new_session=True)
+                                pass_fds=(status_write,), start_new_session=True, env={})
     except BaseException as err:
         os.close(status_read)
         if isinstance(err, OSError):
