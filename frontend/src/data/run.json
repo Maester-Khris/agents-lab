@@ -1,0 +1,600 @@
+{
+  "label": "Smoke run 5",
+  "date": "2026-12-23",
+  "status": "passed",
+  "duration_s": 139,
+  "token_ceiling": 150000,
+  "caps": {
+    "max_micro_usd": 500000,
+    "max_model_calls": 20,
+    "max_launches": 4,
+    "max_calls": 324
+  },
+  "totals": {
+    "model_calls": 20,
+    "tool_calls": 28,
+    "launches": 2,
+    "steps": 50,
+    "spent_micro_usd": 117330
+  },
+  "verdict": {
+    "verdict": "pass",
+    "baseline_ms": 359.541,
+    "candidate_ms": 60.573,
+    "gain": 0.831526863417524,
+    "min_gain": 0.1,
+    "changed": [
+      "app.py"
+    ]
+  },
+  "graded_lane": "request-path",
+  "lanes": [
+    {
+      "name": "request-path",
+      "outcome": "completed",
+      "cap": "max_model_calls",
+      "patch_bytes": 2279,
+      "graded": true
+    },
+    {
+      "name": "measurement",
+      "outcome": "completed",
+      "cap": "max_model_calls",
+      "patch_bytes": 7499,
+      "graded": false
+    }
+  ],
+  "events": [
+    {
+      "seq": 0,
+      "lane": "request-path",
+      "seconds": 59.6,
+      "cost_micro_usd": 0,
+      "tool": null,
+      "ok": null,
+      "actor": "director",
+      "kind": "launch",
+      "detail": "Lane request-path completed; stopped by the max model calls cap; patch 2279 bytes"
+    },
+    {
+      "seq": 1,
+      "lane": "request-path",
+      "seconds": 6.4,
+      "cost_micro_usd": 911,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: clone, run · find . -type f -name \"*.py\" | head -50"
+    },
+    {
+      "seq": 2,
+      "lane": "request-path",
+      "seconds": 0.1,
+      "cost_micro_usd": 0,
+      "tool": "clone",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "clone the task repo into the sandbox"
+    },
+    {
+      "seq": 3,
+      "lane": "request-path",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "find . -type f -name \"*.py\" | head -50 → ./app.py ./scripts/quick_load.py ./llm_client.py ./tests/test_app.py"
+    },
+    {
+      "seq": 4,
+      "lane": "request-path",
+      "seconds": 1.6,
+      "cost_micro_usd": 1175,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: read, read, read, read · app.py"
+    },
+    {
+      "seq": 5,
+      "lane": "request-path",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read app.py"
+    },
+    {
+      "seq": 6,
+      "lane": "request-path",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read llm_client.py"
+    },
+    {
+      "seq": 7,
+      "lane": "request-path",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read tests/test_app.py"
+    },
+    {
+      "seq": 8,
+      "lane": "request-path",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read scripts/quick_load.py"
+    },
+    {
+      "seq": 9,
+      "lane": "request-path",
+      "seconds": 9.4,
+      "cost_micro_usd": 6520,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python -m unittest discover -s tests -q"
+    },
+    {
+      "seq": 10,
+      "lane": "request-path",
+      "seconds": 1.7,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python -m unittest discover -s tests -q → ---------------------------------------------------------------------- Ran 5 tests in 1.505s OK"
+    },
+    {
+      "seq": 11,
+      "lane": "request-path",
+      "seconds": 1.5,
+      "cost_micro_usd": 5900,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python scripts/quick_load.py"
+    },
+    {
+      "seq": 12,
+      "lane": "request-path",
+      "seconds": 1.4,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python scripts/quick_load.py → {\"p95_ms\": 205.073, \"throughput_rps\": 19.446}"
+    },
+    {
+      "seq": 13,
+      "lane": "request-path",
+      "seconds": 12.6,
+      "cost_micro_usd": 7384,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: write · app.py"
+    },
+    {
+      "seq": 14,
+      "lane": "request-path",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "write",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "write app.py"
+    },
+    {
+      "seq": 15,
+      "lane": "request-path",
+      "seconds": 1.1,
+      "cost_micro_usd": 7124,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python -m unittest discover -s tests -q"
+    },
+    {
+      "seq": 16,
+      "lane": "request-path",
+      "seconds": 1.8,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python -m unittest discover -s tests -q → ---------------------------------------------------------------------- Ran 5 tests in 1.513s OK"
+    },
+    {
+      "seq": 17,
+      "lane": "request-path",
+      "seconds": 1.1,
+      "cost_micro_usd": 7283,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python scripts/quick_load.py"
+    },
+    {
+      "seq": 18,
+      "lane": "request-path",
+      "seconds": 0.6,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python scripts/quick_load.py → {\"p95_ms\": 56.207, \"throughput_rps\": 73.067}"
+    },
+    {
+      "seq": 19,
+      "lane": "request-path",
+      "seconds": 4.3,
+      "cost_micro_usd": 7733,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · for i in 1 2 3; do python scripts/quick_load.py; done"
+    },
+    {
+      "seq": 20,
+      "lane": "request-path",
+      "seconds": 1.8,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "for i in 1 2 3; do python scripts/quick_load.py; done → {\"p95_ms\": 56.696, \"throughput_rps\": 72.163} {\"p95_ms\": 56.59, \"throughput_rps\": 71.911} {\"p95_ms\": 56.524, \"throughput_rps\": 71.818}"
+    },
+    {
+      "seq": 21,
+      "lane": "request-path",
+      "seconds": 7.4,
+      "cost_micro_usd": 7985,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python -m unittest discover -s tests -q -v"
+    },
+    {
+      "seq": 22,
+      "lane": "request-path",
+      "seconds": 1.7,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python -m unittest discover -s tests -q -v → test_bad_body_returns_400 (test_app.TestChatApp.test_bad_body_returns_400) ... ok test_health (test_app.TestChatApp.test_health) ... ok test_two_chats_in_one_s…"
+    },
+    {
+      "seq": 23,
+      "lane": "request-path",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "submit",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "submit the patch"
+    },
+    {
+      "seq": 24,
+      "lane": "request-path",
+      "seconds": 4.8,
+      "cost_micro_usd": 7747,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: no tool"
+    },
+    {
+      "seq": 25,
+      "lane": "measurement",
+      "seconds": 55.7,
+      "cost_micro_usd": 0,
+      "tool": null,
+      "ok": null,
+      "actor": "director",
+      "kind": "launch",
+      "detail": "Lane measurement completed; stopped by the max model calls cap; patch 7499 bytes"
+    },
+    {
+      "seq": 26,
+      "lane": "measurement",
+      "seconds": 0.9,
+      "cost_micro_usd": 881,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: clone"
+    },
+    {
+      "seq": 27,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "clone",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "clone the task repo into the sandbox"
+    },
+    {
+      "seq": 28,
+      "lane": "measurement",
+      "seconds": 1.3,
+      "cost_micro_usd": 1017,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · find . -type f -name \"*.py\" | head -50"
+    },
+    {
+      "seq": 29,
+      "lane": "measurement",
+      "seconds": 0.1,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "find . -type f -name \"*.py\" | head -50 → ./app.py ./scripts/quick_load.py ./llm_client.py ./tests/test_app.py"
+    },
+    {
+      "seq": 30,
+      "lane": "measurement",
+      "seconds": 1.9,
+      "cost_micro_usd": 1251,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: read, read, read, read · app.py"
+    },
+    {
+      "seq": 31,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read app.py"
+    },
+    {
+      "seq": 32,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read llm_client.py"
+    },
+    {
+      "seq": 33,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read scripts/quick_load.py"
+    },
+    {
+      "seq": 34,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read tests/test_app.py"
+    },
+    {
+      "seq": 35,
+      "lane": "measurement",
+      "seconds": 6.7,
+      "cost_micro_usd": 6143,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python -m unittest discover -s tests -q"
+    },
+    {
+      "seq": 36,
+      "lane": "measurement",
+      "seconds": 1.7,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python -m unittest discover -s tests -q → ---------------------------------------------------------------------- Ran 5 tests in 1.506s OK"
+    },
+    {
+      "seq": 37,
+      "lane": "measurement",
+      "seconds": 1.2,
+      "cost_micro_usd": 5963,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python scripts/quick_load.py"
+    },
+    {
+      "seq": 38,
+      "lane": "measurement",
+      "seconds": 1.4,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python scripts/quick_load.py → {\"p95_ms\": 205.837, \"throughput_rps\": 19.435}"
+    },
+    {
+      "seq": 39,
+      "lane": "measurement",
+      "seconds": 18.0,
+      "cost_micro_usd": 7868,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: write · benchmark.py"
+    },
+    {
+      "seq": 40,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "write",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "write benchmark.py"
+    },
+    {
+      "seq": 41,
+      "lane": "measurement",
+      "seconds": 1.2,
+      "cost_micro_usd": 7412,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: run · python benchmark.py"
+    },
+    {
+      "seq": 42,
+      "lane": "measurement",
+      "seconds": 1.4,
+      "cost_micro_usd": 0,
+      "tool": "run",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "python benchmark.py → { \"p95_ms\": 205.344, \"throughput_rps\": 19.43, \"avg_ms\": 190.02, \"min_ms\": 54.149, \"max_ms\": 207.068 }"
+    },
+    {
+      "seq": 43,
+      "lane": "measurement",
+      "seconds": 6.3,
+      "cost_micro_usd": 8017,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: read · app.py"
+    },
+    {
+      "seq": 44,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "read",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "read app.py"
+    },
+    {
+      "seq": 45,
+      "lane": "measurement",
+      "seconds": 11.8,
+      "cost_micro_usd": 9762,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: write · app.py"
+    },
+    {
+      "seq": 46,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "write",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "write app.py"
+    },
+    {
+      "seq": 47,
+      "lane": "measurement",
+      "seconds": 0.0,
+      "cost_micro_usd": 0,
+      "tool": "submit",
+      "ok": true,
+      "actor": "researcher",
+      "kind": "tool",
+      "detail": "submit the patch"
+    },
+    {
+      "seq": 48,
+      "lane": "measurement",
+      "seconds": 1.6,
+      "cost_micro_usd": 9254,
+      "tool": null,
+      "ok": null,
+      "actor": "researcher",
+      "kind": "model",
+      "detail": "asks: no tool"
+    },
+    {
+      "seq": 49,
+      "lane": null,
+      "seconds": 23.0,
+      "cost_micro_usd": 0,
+      "tool": null,
+      "ok": true,
+      "actor": "verifier",
+      "kind": "verdict",
+      "detail": "Verdict: pass. gain 0.8315 (>= 0.1; base 359.541, cand 60.573)"
+    }
+  ],
+  "diff": "diff --git a/app.py b/app.py\nindex c881c2db91c83eb206aa8f03c341e503298902ef..e1c66c5b51e1eb60fa5bf45d34eb8011c692b7ea 100644\n--- a/app.py\n+++ b/app.py\n@@ -4,7 +4,8 @@ from __future__ import annotations\n import argparse\n import json\n import os\n-from http.server import BaseHTTPRequestHandler, HTTPServer\n+import threading\n+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n from pathlib import Path\n \n from llm_client import complete\n@@ -16,6 +17,11 @@ def get_data_dir() -> Path:\n     return data_dir\n \n \n+# In-memory turn counters per session, protected by a lock\n+_turn_counters: dict[str, int] = {}\n+_counters_lock = threading.Lock()\n+\n+\n def record_turn(data_dir: Path, session: str, message: str) -> int:\n     path = data_dir / f\"{session}.jsonl\"\n     line = json.dumps({\"session\": session, \"message\": message}) + \"\\n\"\n@@ -23,8 +29,22 @@ def record_turn(data_dir: Path, session: str, message: str) -> int:\n         fh.write(line)\n         fh.flush()\n         os.fsync(fh.fileno())\n-    with path.open(\"r\", encoding=\"utf-8\") as fh:\n-        return sum(1 for _ in fh)\n+\n+    # Increment in-memory counter instead of re-reading the file\n+    with _counters_lock:\n+        _turn_counters[session] = _turn_counters.get(session, 0) + 1\n+        return _turn_counters[session]\n+\n+\n+def _initialize_counters(data_dir: Path) -> None:\n+    \"\"\"Load existing turn counts from disk on startup.\"\"\"\n+    global _turn_counters\n+    with _counters_lock:\n+        _turn_counters.clear()\n+        for path in data_dir.glob(\"*.jsonl\"):\n+            session = path.stem\n+            with path.open(\"r\", encoding=\"utf-8\") as fh:\n+                _turn_counters[session] = sum(1 for _ in fh)\n \n \n class Handler(BaseHTTPRequestHandler):\n@@ -85,8 +105,10 @@ def main() -> None:\n     parser.add_argument(\"--port\", type=int, default=8000)\n     args = parser.parse_args()\n \n-    get_data_dir()\n-    server = HTTPServer((args.host, args.port), Handler)\n+    data_dir = get_data_dir()\n+    _initialize_counters(data_dir)\n+\n+    server = ThreadingHTTPServer((args.host, args.port), Handler)\n     try:\n         server.serve_forever()\n     except KeyboardInterrupt:\n@@ -96,4 +118,4 @@ def main() -> None:\n \n \n if __name__ == \"__main__\":\n-    main()\n+    main()\n\\ No newline at end of file\n"
+}

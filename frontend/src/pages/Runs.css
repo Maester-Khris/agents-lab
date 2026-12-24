@@ -1,0 +1,26 @@
+.page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.page-head h1 { margin: 0; }
+.planned-action { display: flex; align-items: center; gap: 8px; }
+.btn-disabled { font: inherit; font-weight: 500; padding: 8px 16px; border-radius: var(--radius); border: 1px solid transparent; background: var(--accent); color: #fff; opacity: 0.45; cursor: not-allowed; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.chip { font: inherit; font-size: 0.875rem; font-weight: 500; padding: 6px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
+.chip[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.muted { color: var(--muted); font-size: 0.875rem; }
+.runs-table { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.run-head, .run-row { display: grid; grid-template-columns: minmax(0, 2.4fr) 1fr 1fr 1fr 1.4fr 0.8fr; gap: 12px; align-items: center; padding: 12px 16px; }
+.run-head { background: #f0f1ec; color: var(--muted); font-size: 0.875rem; border-bottom: 1px solid var(--line); }
+.run-list { list-style: none; margin: 0; padding: 0; }
+.run-row + .run-row { border-top: 1px solid var(--line); }
+.run-cell { min-width: 0; }
+.run-name { display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); font-weight: 500; }
+.run-note { font-family: var(--sans); font-weight: 400; font-size: 0.8125rem; color: var(--muted); }
+.run-gain { font-family: var(--mono); color: var(--pass); font-weight: 500; }
+.run-num { font-family: var(--mono); font-size: 0.875rem; }
+.run-date { color: var(--muted); font-family: var(--mono); font-size: 0.875rem; }
+
+@media (max-width: 760px) {
+  .run-head { display: none; }
+  .run-row { grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+  .run-name { grid-column: 1 / -1; }
+  .run-cell[data-label]::before { content: attr(data-label); display: block; font-family: var(--sans); font-size: 0.75rem; color: var(--muted); }
+}

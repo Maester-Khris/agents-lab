@@ -1,0 +1,15 @@
+:root {
+  --bg: #f7f7f4;
+  --surface: #ffffff;
+  --line: #d9dbd3;
+  --text: #14181f;
+  --muted: #5b6170;
+  --accent: #3b3fd8;
+  --pass: #13795b;
+  --fail: #b42318;
+  --budget: #8a5200;
+  --radius: 8px;
+  --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  color-scheme: light;
+}

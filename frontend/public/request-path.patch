@@ -1,0 +1,71 @@
+diff --git a/app.py b/app.py
+index c881c2db91c83eb206aa8f03c341e503298902ef..e1c66c5b51e1eb60fa5bf45d34eb8011c692b7ea 100644
+--- a/app.py
++++ b/app.py
+@@ -4,7 +4,8 @@ from __future__ import annotations
+ import argparse
+ import json
+ import os
+-from http.server import BaseHTTPRequestHandler, HTTPServer
++import threading
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ from pathlib import Path
+ 
+ from llm_client import complete
+@@ -16,6 +17,11 @@ def get_data_dir() -> Path:
+     return data_dir
+ 
+ 
++# In-memory turn counters per session, protected by a lock
++_turn_counters: dict[str, int] = {}
++_counters_lock = threading.Lock()
++
++
+ def record_turn(data_dir: Path, session: str, message: str) -> int:
+     path = data_dir / f"{session}.jsonl"
+     line = json.dumps({"session": session, "message": message}) + "\n"
+@@ -23,8 +29,22 @@ def record_turn(data_dir: Path, session: str, message: str) -> int:
+         fh.write(line)
+         fh.flush()
+         os.fsync(fh.fileno())
+-    with path.open("r", encoding="utf-8") as fh:
+-        return sum(1 for _ in fh)
++
++    # Increment in-memory counter instead of re-reading the file
++    with _counters_lock:
++        _turn_counters[session] = _turn_counters.get(session, 0) + 1
++        return _turn_counters[session]
++
++
++def _initialize_counters(data_dir: Path) -> None:
++    """Load existing turn counts from disk on startup."""
++    global _turn_counters
++    with _counters_lock:
++        _turn_counters.clear()
++        for path in data_dir.glob("*.jsonl"):
++            session = path.stem
++            with path.open("r", encoding="utf-8") as fh:
++                _turn_counters[session] = sum(1 for _ in fh)
+ 
+ 
+ class Handler(BaseHTTPRequestHandler):
+@@ -85,8 +105,10 @@ def main() -> None:
+     parser.add_argument("--port", type=int, default=8000)
+     args = parser.parse_args()
+ 
+-    get_data_dir()
+-    server = HTTPServer((args.host, args.port), Handler)
++    data_dir = get_data_dir()
++    _initialize_counters(data_dir)
++
++    server = ThreadingHTTPServer((args.host, args.port), Handler)
+     try:
+         server.serve_forever()
+     except KeyboardInterrupt:
+@@ -96,4 +118,4 @@ def main() -> None:
+ 
+ 
+ if __name__ == "__main__":
+-    main()
++    main()
+\ No newline at end of file

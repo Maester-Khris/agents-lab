@@ -1,0 +1,52 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--surface);
+}
+.badge-icon { font-weight: 700; }
+.badge-pass { color: var(--pass); border-color: var(--pass); }
+.badge-fail,
+.badge-error { color: var(--fail); border-color: var(--fail); }
+.badge-budget { color: var(--budget); border-color: var(--budget); }
+.badge-planned { color: var(--muted); border-style: dashed; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px;
+  min-width: 0;
+}
+.card-title { font-size: 1.0625rem; margin-bottom: 12px; }
+
+.meter { margin-bottom: 12px; }
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.875rem;
+  margin-bottom: 4px;
+}
+.meter-display { font-family: var(--mono); color: var(--muted); }
+.meter-track {
+  height: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.meter-fill { height: 100%; background: var(--budget); }
+.meter-pass { background: var(--pass); }
+.meter-fail,
+.meter-error { background: var(--fail); }
+.meter-neutral,
+.meter-planned { background: var(--muted); }

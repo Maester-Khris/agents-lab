@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview cards</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 627px; overflow: hidden; }
+  body {
+    background: #F7F7F4; color: #14181F;
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    padding: 60px; position: relative;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  .brand { display: flex; align-items: center; gap: 18px; font-size: 30px; font-weight: 600; }
+  .brand img { width: 56px; height: 56px; }
+  .card { display: none; height: 100%; }
+  body[data-card="home"] .home, body[data-card="verdict"] .verdict { display: flex; flex-direction: column; }
+  .home h1 { font-size: 76px; line-height: 1.05; font-weight: 700; letter-spacing: -0.02em; margin-top: 56px; max-width: 980px; }
+  .home .row { margin-top: auto; display: flex; align-items: center; gap: 24px; }
+  .chip {
+    font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 34px; font-weight: 600;
+    background: #FFFFFF; border: 2px solid #D9DBD3; border-radius: 8px; padding: 14px 22px;
+  }
+  .chip b { color: #13795B; }
+  .tag { font-size: 28px; color: #5B6170; }
+  .verdict .top { display: flex; justify-content: space-between; align-items: center; }
+  .verdict .tag { font-size: 28px; }
+  .pass {
+    display: inline-flex; align-items: center; gap: 28px; margin-top: 48px;
+    font-size: 150px; line-height: 1; font-weight: 700; color: #13795B; letter-spacing: 0.01em;
+  }
+  .pass svg { width: 120px; height: 120px; }
+  .change { margin-top: 36px; font-size: 56px; font-weight: 600; }
+  .change span { color: #5B6170; }
+  .gain { margin-top: 14px; font-size: 40px; color: #14181F; }
+  .foot { margin-top: auto; font-size: 28px; color: #5B6170; }
+</style>
+</head>
+<body data-card="home">
+  <section class="card home">
+    <div class="brand"><img src="logo.svg" alt=""><span>@NAME@</span></div>
+    <h1>The agents don't grade their own work.</h1>
+    <div class="row"><span class="chip">@METRIC@ @BASE@ → @CAND@ ms · <b>PASS</b></span><span class="tag">example run</span></div>
+  </section>
+  <section class="card verdict">
+    <div class="top"><div class="brand"><img src="logo.svg" alt=""><span>@NAME@</span></div><span class="tag">example run</span></div>
+    <div class="pass"><svg viewBox="0 0 24 24" fill="none" stroke="#13795B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.5l3.2 3.2L17 8.8"/></svg>PASS</div>
+    <div class="change mono">@BASE@ ms <span>→</span> @CAND@ ms</div>
+    <div class="gain">@GAINPCT@% lower @METRIC@ latency</div>
+    <div class="foot">One run on an example task.</div>
+  </section>
+</body>
+</html>

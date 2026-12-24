@@ -1,0 +1,86 @@
+[
+  {
+    "label": "Smoke run 7",
+    "date": "2026-12-24",
+    "status": "failed",
+    "gain": 0.029659494091610436,
+    "model_calls": 36,
+    "max_model_calls": 50,
+    "spent_micro_usd": 241627,
+    "max_micro_usd": 2000000,
+    "lanes": 2,
+    "note": "Gain below the 10% required"
+  },
+  {
+    "label": "Smoke run 6",
+    "date": "2026-12-24",
+    "status": "failed",
+    "gain": null,
+    "model_calls": 2,
+    "max_model_calls": 50,
+    "spent_micro_usd": 15323,
+    "max_micro_usd": 2000000,
+    "lanes": 2,
+    "note": "Model provider errors (404, 429); no patch"
+  },
+  {
+    "label": "Smoke run 5",
+    "date": "2026-12-23",
+    "status": "passed",
+    "gain": 0.831526863417524,
+    "model_calls": 20,
+    "max_model_calls": 20,
+    "spent_micro_usd": 117330,
+    "max_micro_usd": 500000,
+    "lanes": 2,
+    "note": "Two lanes, published settings"
+  },
+  {
+    "label": "Smoke run 4",
+    "date": "2026-12-23",
+    "status": "passed",
+    "gain": 0.8343257033579129,
+    "model_calls": 19,
+    "max_model_calls": 25,
+    "spent_micro_usd": 142254,
+    "max_micro_usd": 500000,
+    "lanes": 1,
+    "note": "Passed with the flush kept"
+  },
+  {
+    "label": "Smoke run 3",
+    "date": "2026-12-23",
+    "status": "passed",
+    "gain": 0.8344564833778424,
+    "model_calls": 21,
+    "max_model_calls": 25,
+    "spent_micro_usd": 154391,
+    "max_micro_usd": 500000,
+    "lanes": 1,
+    "note": "Passed, but dropped the disk flush; tests tightened"
+  },
+  {
+    "label": "Smoke run 2",
+    "date": "2026-12-23",
+    "status": "failed",
+    "gain": null,
+    "model_calls": 6,
+    "max_model_calls": 25,
+    "spent_micro_usd": 5097,
+    "max_micro_usd": 500000,
+    "lanes": 1,
+    "note": "No patch produced (harness bug, fixed)"
+  },
+  {
+    "label": "Smoke run",
+    "date": "2026-12-23",
+    "status": "failed",
+    "gain": null,
+    "model_calls": 10,
+    "max_model_calls": 10,
+    "spent_micro_usd": 25794,
+    "max_micro_usd": 500000,
+    "lanes": 1,
+    "note": "Patch held only cache files (harness bug, fixed)"
+  }
+]

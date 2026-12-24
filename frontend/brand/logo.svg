@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Agent Lab">
+  <rect width="64" height="64" rx="14" fill="#3B3FD8"/>
+  <path d="M15 33 L27 45 L49 17" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="9" y="37" width="46" height="13" rx="3" fill="#14181F"/>
+</svg>
