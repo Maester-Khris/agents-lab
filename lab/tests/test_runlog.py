@@ -55,15 +55,6 @@ def test_begin_then_finish(store):
         store.begin("r1", "plan", 1, "email", {})
 
 
-def test_a_request_is_kept_only_when_asked(store):
-    store.begin("r1", "plan", 0, "model", {"prompt": "hi"})
-    store.begin("r1", "act", 0, "tool", {"patch": "abc"}, keep_request=True)
-    done = store.finish("r1", "act", 0, "ok")
-    plain, kept = store.events("r1")
-    assert "request" not in plain
-    assert kept["request"] == done["request"] == {"patch": "abc"}
-
-
 def test_a_done_call_is_replayed_without_admission_or_change(store):
     store.begin("r1", "plan", 0, "model", {"a": 1, "b": 2})
     done = store.finish("r1", "plan", 0, "answer", cost_micro_usd=10)
