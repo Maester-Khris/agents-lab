@@ -15,7 +15,10 @@ ENV PATH=/opt/venv/bin:$PATH
 RUN useradd --create-home lab \
     && install -d -o lab -g lab /app/pack
 
-COPY lab/ /app/lab
+# Named one by one: lab/ also holds folders that git ignores, which a local build would otherwise copy in.
+COPY lab/cloud/*.py /app/lab/cloud/
+COPY lab/host/*.py /app/lab/host/
+COPY lab/job/wrapper/*.py /app/lab/job/wrapper/
 COPY --chown=lab:lab examples/llm-chat-blocking /app/pack
 
 # As `lab`: git refuses a repository owned by another user.

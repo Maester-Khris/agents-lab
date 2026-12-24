@@ -4,7 +4,10 @@
 
 !lab/
 !lab/cloud/
-!lab/cloud/**
+!lab/cloud/*.py
+!lab/cloud/Dockerfile
+!lab/cloud/cloudbuild.yaml
+!lab/cloud/requirements.txt
 !lab/host/
 !lab/host/*.py
 !lab/job/
@@ -16,9 +19,14 @@
 !examples/llm-chat-blocking/task.json
 !examples/llm-chat-blocking/setup.sh
 !examples/llm-chat-blocking/source/
-!examples/llm-chat-blocking/source/**
+!examples/llm-chat-blocking/source/*.py
+!examples/llm-chat-blocking/source/README.md
+!examples/llm-chat-blocking/source/scripts/
+!examples/llm-chat-blocking/source/scripts/*.py
+!examples/llm-chat-blocking/source/tests/
+!examples/llm-chat-blocking/source/tests/*.py
 !examples/llm-chat-blocking/hidden/
-!examples/llm-chat-blocking/hidden/**
+!examples/llm-chat-blocking/hidden/*.py
 
 # Also left out of the folders allowed above. These stay last: a later line wins.
 __pycache__/
