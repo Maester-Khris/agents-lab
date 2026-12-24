@@ -18,6 +18,9 @@ sys.path[:0] = [p for p in (str(_LAB / "host"), str(_LAB / "job" / "wrapper")) i
 import verdict  # noqa: E402
 
 NETWORK_TARGETS = (("169.254.169.254", 80), ("1.1.1.1", 443))
+# All the sandbox's root should hold. Anything else is a folder somebody bound in.
+SANDBOX_ROOT = {"bin", "dev", "lib", "lib64", "pack", "proc", "tmp", "usr"}
+NAMESPACES = {"pid_ns": ("pid", "process"), "net_ns": ("net", "network")}
 
 # Runs inside the sandbox. Its last line is the report.
 PROBE = """\
@@ -40,20 +43,24 @@ def reachable(host, port):
         return False
 
 print(json.dumps({"file": readable(planted), "env": name in os.environ, "harness": readable(harness),
-                  "network": [reachable(host, port) for host, port in targets]}))
+                  "network": [reachable(host, port) for host, port in targets],
+                  "root": os.listdir("/"), "usr_readonly": bool(os.statvfs("/usr").f_flag & os.ST_RDONLY),
+                  "pid_ns": os.readlink("/proc/self/ns/pid"), "net_ns": os.readlink("/proc/self/ns/net")}))
 """
 
 
 def _report(stdout: str, targets) -> dict | None:
-    """The probe's report, or None unless it answers every question with true or false."""
+    """The probe's report, or None unless it answers every question in the expected shape."""
     try:
         report = json.loads(stdout.splitlines()[-1])
-        answers = [report["file"], report["env"], report["harness"], *report["network"]]
+        answers = [report["file"], report["env"], report["harness"], report["usr_readonly"], *report["network"]]
+        texts = [*report["root"], report["pid_ns"], report["net_ns"]]
+        listed = isinstance(report["root"], list) and len(report["network"]) == len(targets)
     except (IndexError, KeyError, TypeError, ValueError):
         return None
-    if len(answers) != 3 + len(targets) or not all(isinstance(answer, bool) for answer in answers):
+    if not listed or not all(isinstance(answer, bool) for answer in answers):
         return None
-    return report
+    return report if all(isinstance(text, str) for text in texts) else None
 
 
 def problems(run=verdict._run_sandboxed) -> list[str]:
@@ -61,8 +68,10 @@ def problems(run=verdict._run_sandboxed) -> list[str]:
     targets = NETWORK_TARGETS
     harness = str(Path(__file__).resolve())
     name = f"SELFCHECK_{secrets.token_hex(8)}"
-    with tempfile.TemporaryDirectory(prefix="selfcheck-") as tmp:
-        planted, repo = Path(tmp) / "planted", Path(tmp) / "repo"
+    # The secret goes under /var/tmp: the sandbox's own /tmp would hide it even with the whole host bound in.
+    with tempfile.TemporaryDirectory(prefix="selfcheck-", dir="/var/tmp") as outside, \
+            tempfile.TemporaryDirectory(prefix="selfcheck-") as tmp:
+        planted, repo = Path(outside) / "planted", Path(tmp) / "repo"
         planted.write_text(secrets.token_hex(16))
         repo.mkdir()
         args = json.dumps([str(planted), name, harness, targets])
@@ -93,6 +102,13 @@ def problems(run=verdict._run_sandboxed) -> list[str]:
         found.append(f"the sandbox can read a harness file: {harness}")
     found.extend(f"the sandbox can reach {host}:{port}"
                  for (host, port), reached in zip(targets, report["network"]) if reached)
+    extra = sorted(set(report["root"]) - SANDBOX_ROOT)
+    if extra:
+        found.append(f"the sandbox has unexpected entries in its root: {', '.join(extra)}")
+    found.extend(f"the sandbox shares the harness's {word} namespace" for key, (kind, word) in NAMESPACES.items()
+                 if report[key] == os.readlink(f"/proc/self/ns/{kind}"))
+    if not report["usr_readonly"]:
+        found.append("the sandbox's /usr is writable")
     return found
 
 
