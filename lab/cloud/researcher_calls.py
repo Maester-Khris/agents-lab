@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from urllib.parse import urlsplit
 
 from contract import Complete, LaneSpec, Model, lane_node, micro_usd, reserve_micro_usd
 from researcher_common import spill_response, unspill_response
@@ -51,6 +52,12 @@ def _usable_usage(usage) -> bool:
     )
 
 
+def _is_openrouter(model: Model) -> bool:
+    """By name or by address: OpenRouter reached as an OpenAI-compatible link bills the same way."""
+    host = urlsplit(model.base_url).hostname or ""
+    return model.model.startswith("openrouter/") or host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
 def litellm_complete(model: Model) -> Complete:
     async def complete(messages: list, tools: list, max_output_tokens: int) -> dict:
         import litellm
@@ -69,7 +76,7 @@ def litellm_complete(model: Model) -> Complete:
             kwargs["tools"] = tools
         if model.key_env:
             kwargs["api_key"] = os.environ[model.key_env]
-        if model.model.startswith("openrouter/"):
+        if _is_openrouter(model):
             # OpenRouter lists its cheapest host's price: without a ceiling the run's dollar cap would undercount.
             kwargs["extra_body"] = {"provider": {"max_price": {"prompt": model.in_micro_usd_per_1m / 1e6,
                                                                "completion": model.out_micro_usd_per_1m / 1e6}}}

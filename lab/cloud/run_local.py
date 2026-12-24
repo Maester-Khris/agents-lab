@@ -50,6 +50,8 @@ def _model(args) -> Model:
     """The researcher default, or your own model, which needs its address and prices."""
     name, given = args.model, (args.base_url, args.in_usd_per_1m, args.out_usd_per_1m)
     if name is None:
+        if args.base_url is not None:  # the default's key and prices belong to the default's own address
+            raise ValueError("--base-url needs --model")
         name, *defaults = DEFAULTS["researcher"]
         given = tuple(default if value is None else value for value, default in zip(given, defaults))
     missing = [flag for flag, value in zip(("--base-url", "--in-usd-per-1m", "--out-usd-per-1m"), given)
@@ -57,7 +59,8 @@ def _model(args) -> Model:
     if missing:
         raise ValueError(f"--model also needs {', '.join(missing)}")
     if args.key_env and not os.environ.get(args.key_env):
-        raise ValueError(f"--key-env: {args.key_env} is empty or not set")
+        # Never repeated back: a mistyped "$" would put the key itself here.
+        raise ValueError("--key-env: the variable it names is empty or not set")
     base_url, in_usd, out_usd = given
     return Model(name, base_url, args.max_output_tokens, round(in_usd * 1e6), round(out_usd * 1e6), args.key_env)
 
