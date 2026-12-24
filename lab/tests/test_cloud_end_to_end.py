@@ -74,7 +74,7 @@ def test_a_run_from_start_to_verdict(tmp_path, values, status):
     assert world.tick() == "running"
     assert world.tick() == status == world.store.get("r")["status"]
     world.check_lanes()
-    assert [e["step"] for e in world.events("verifier-final")] == ["patch", "final"]
+    assert [e["step"] for e in world.events("verifier-final")] == ["final", "patch"]
     assert len(world.events("verifier-dev")) == 2
     totals = world.store.totals("r")
     assert totals["model_calls"] == len(world.model.calls) == 14 and 0 < totals["spent_micro_usd"] < 10**6
