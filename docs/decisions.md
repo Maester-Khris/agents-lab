@@ -58,4 +58,10 @@ The feature is pre-release (beta job setting). The sandbox was started from a te
 Without a template the sandbox could read the job container's files, the planted one included. Never run candidate code
 that way.
 
-Decision: not yet taken between bwrap (today's runner) and the sandbox for the first cloud verdict.
+Decision (2026-12-24): bwrap carries the first cloud verdict; the Cloud Run sandbox comes later.
+- Why bwrap first: it is the runner that exists and is tested, it was seen to start inside a job, and it depends on no
+  pre-release feature. It is the shortest way to a verified verdict.
+- What that accepts: candidate code still shares its sandbox with the hidden check, as it does locally; nothing limits
+  its memory or process count; its dependencies are built into the job's image, one image per set.
+- Why the sandbox later: an image per task, the job's files out of reach and a memory hog contained, for the price of a
+  new runner and a beta job setting.
