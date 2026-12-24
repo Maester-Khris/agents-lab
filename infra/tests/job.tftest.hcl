@@ -105,3 +105,23 @@ run "your_own_model_needs_its_address_and_prices" {
   }
   expect_failures = [var.model]
 }
+
+run "the_build_can_read_its_source_write_logs_and_push_to_the_one_repository" {
+  command = plan
+
+  assert {
+    condition = (
+      google_project_iam_member.build["roles/storage.objectViewer"].role == "roles/storage.objectViewer"
+      && google_project_iam_member.build["roles/logging.logWriter"].role == "roles/logging.logWriter"
+      && length(google_project_iam_member.build) == 2
+    )
+    error_message = "read the source, write the log, nothing else across the project"
+  }
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.build_push.role == "roles/artifactregistry.writer"
+      && google_artifact_registry_repository_iam_member.build_push.repository == google_artifact_registry_repository.lab.repository_id
+    )
+    error_message = "push rights on the one repository only"
+  }
+}
