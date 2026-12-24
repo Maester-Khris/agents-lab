@@ -1,4 +1,6 @@
 """The verifier: a capped dev check, and a final verdict that says only pass or fail."""
+import base64
+import hashlib
 import json
 import subprocess
 
@@ -15,7 +17,7 @@ print(json.dumps({"ok": True, "score": float(pathlib.Path("repo/value.txt").read
 
 
 class World:
-    def __init__(self, tmp_path, **kwargs):
+    def __init__(self, tmp_path, store=None, **kwargs):
         self.holdout = tmp_path / "holdout"
         (self.holdout / "hidden").mkdir(parents=True)
         (self.holdout / "hidden" / "score.py").write_text(SCORE)
@@ -31,7 +33,7 @@ class World:
         }))
         self.bundle = tmp_path / "repo.bundle"
         git(self.repo, "bundle", "create", str(self.bundle), "HEAD", "--all")
-        self.store = MemoryStore()
+        self.store = store or MemoryStore()
         self.store.create("r", "demo", {})
         self.verifier = Verifier(self.holdout, self.bundle, self.store, "r", repeats=1, **kwargs)
 
@@ -172,3 +174,63 @@ def test_a_new_owner_of_the_run_can_still_verify(tmp_path):
         w.verifier.dev(w.patch({"value.txt": "1\n"}))
     again = Verifier(w.holdout, w.bundle, w.store, "r", repeats=1, fence=fence)
     assert again.dev(w.patch({"value.txt": "2\n"}))["passed"] and again.final(w.patch({"value.txt": "80\n"})) == "pass"
+
+
+def records(w):
+    """The run log's entries, by step."""
+    return {e["step"]: e for e in w.store.events("r")}
+
+
+# 899_998 letters are 900_000 bytes once stored as a JSON string: the most that is kept.
+@pytest.mark.parametrize("patch,kept", [
+    ("-é\n+e\r\n".encode(), {"text": "-é\n+e\r\n"}),
+    (b"+caf\xe9\n", {"base64": base64.b64encode(b"+caf\xe9\n").decode()}),
+    (b"a" * 899_998, {"text": "a" * 899_998}),
+    (b"a" * 899_999, {"not_kept": 899_999}),
+    (b"\n" * 500_000, {"not_kept": 500_000}),  # small as a file, too large once escaped
+    (b"\xff" * 700_000, {"not_kept": 700_000}),  # the same through base64
+], ids=["utf8", "binary", "largest", "too-large", "escaped", "binary-too-large"])
+def test_the_run_record_keeps_the_graded_patch(make_store, tmp_path, monkeypatch, patch, kept):
+    w = World(tmp_path, store=make_store())
+    monkeypatch.setattr(w.verifier, "_grade", lambda patch, final: {"verdict": "pass", "reason": ""})
+    assert w.verifier.final(patch) == "pass"
+    assert w.verifier.final(patch) == "pass"  # a retry is the same call
+    with pytest.raises(Conflict):
+        w.verifier.final(patch + b"more")
+    assert records(w)["patch"]["response"] == {"patch": hashlib.sha256(patch).hexdigest(), **kept}
+
+
+def test_the_largest_kept_patch_leaves_room_for_the_largest_verdict(make_store, tmp_path, monkeypatch):
+    """Each is under a Firestore document's 1 MiB; together they are not."""
+    long = "\U0001f600" * 500  # the most bytes a character takes once stored
+    answer = verdict._make_verdict("pass", long, None, changed=[long] * 100)
+    w = World(tmp_path, store=make_store())
+    monkeypatch.setattr(w.verifier, "_grade", lambda patch, final: answer)
+    assert w.verifier.final(b"a" * 899_998) == "pass"
+
+
+def test_a_final_recorded_without_its_patch_is_replayed_not_refused(make_store, tmp_path):
+    """A run graded before patches were kept, or under another limit."""
+    w = World(tmp_path, store=make_store())
+    patch = b"+x\n"
+    w.store.begin("r", "verifier-final", "final", "tool", {"patch": hashlib.sha256(patch).hexdigest()})
+    w.store.finish("r", "verifier-final", "final", {"verdict": "pass", "reason": ""})
+    assert w.verifier.final(patch) == "pass"
+
+
+def test_the_patch_is_kept_even_if_the_check_never_ran(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    good = w.patch({"value.txt": "80\n"})
+    monkeypatch.setattr(verdict, "BWRAP", "/nonexistent/bwrap")
+    with pytest.raises(VerifierError):
+        w.verifier.final(good)
+    assert records(w)["patch"]["response"]["text"] == good.decode()
+    monkeypatch.undo()
+    assert w.verifier.final(good) == "pass"
+
+
+def test_dev_check_patches_are_not_kept(tmp_path):
+    w = World(tmp_path)
+    patch = w.patch({"value.txt": "1\n"})
+    w.verifier.dev(patch)
+    assert list(records(w)) == [hashlib.sha256(patch).hexdigest()]
