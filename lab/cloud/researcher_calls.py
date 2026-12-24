@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 from contract import Complete, LaneSpec, Model, lane_node, micro_usd, reserve_micro_usd
 from researcher_common import spill_response, unspill_response
@@ -66,6 +67,12 @@ def litellm_complete(model: Model) -> Complete:
         }
         if tools:
             kwargs["tools"] = tools
+        if model.key_env:
+            kwargs["api_key"] = os.environ[model.key_env]
+        if model.model.startswith("openrouter/"):
+            # OpenRouter lists its cheapest host's price: without a ceiling the run's dollar cap would undercount.
+            kwargs["extra_body"] = {"provider": {"max_price": {"prompt": model.in_micro_usd_per_1m / 1e6,
+                                                               "completion": model.out_micro_usd_per_1m / 1e6}}}
         response = await litellm.acompletion(**kwargs)
         choice = response.choices[0]
         message = choice.message
