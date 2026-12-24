@@ -262,3 +262,11 @@ def test_a_verdict_stays_small_whatever_the_candidate_does(tmp_path):
     assert code == 1 and result["reason"].startswith("dev check failed (xxx")
     assert len(result["reason"]) < 5000 and len(result["changed"]) == 100
     assert len(json.dumps(result)) < 100_000
+
+
+def test_the_sandbox_links_python_and_python3_to_the_first_that_exists(tmp_path, monkeypatch):
+    """A container image may keep Python outside /usr/bin, so the sandbox takes it from a list."""
+    assert verdict.PYTHON_PATHS == ("/usr/bin/python3", "/usr/local/bin/python3")
+    monkeypatch.setattr(verdict, "PYTHON_PATHS", ("/usr/nonexistent", "/usr/bin/true"))
+    code, out, err, _ = verdict._run_sandboxed("readlink /tmp/bin/python /tmp/bin/python3", tmp_path, timeout=30)
+    assert (code, out) == (0, "/usr/bin/true\n/usr/bin/true\n"), err
