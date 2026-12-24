@@ -31,7 +31,8 @@ def argv(pack_dir, work, **changed):
     options = {"model": "openai/m", "base-url": "http://127.0.0.1:1/v1", "max-output-tokens": "500",
                "in-usd-per-1m": "1", "out-usd-per-1m": "2", "max-usd": "1", "max-model-calls": "20",
                "token-ceiling": "50000", **changed}
-    return [str(pack_dir), str(work), *(part for k, v in options.items() for part in (f"--{k}", v))]
+    given = {k: v for k, v in options.items() if v is not None}  # None leaves a flag out
+    return [str(pack_dir), str(work), *(part for k, v in given.items() for part in (f"--{k}", v))]
 
 
 def test_a_pack_reaches_a_verdict_and_leaves_its_log(tmp_path, capsys):
@@ -110,3 +111,46 @@ def test_a_kept_run_must_be_named(tmp_path, capsys):
     model = FakeModel([])
     assert run_local.main(argv(pack(tmp_path / "pack"), tmp_path / "work", store="firestore"), complete=model) == 2
     assert "--run-id" in capsys.readouterr().err and not (tmp_path / "work").exists() and not model.calls
+
+
+NO_MODEL = {"model": None, "base-url": None, "in-usd-per-1m": None, "out-usd-per-1m": None}
+
+
+def run_record(work):
+    return json.loads((work / "run.json").read_text())["run"]
+
+
+@pytest.mark.parametrize("given, out", [({}, 400_000), ({"out-usd-per-1m": "0.8"}, 800_000)])
+def test_no_model_uses_the_researcher_default(tmp_path, given, out):
+    work = tmp_path / "work"
+    options = {**NO_MODEL, **given}
+    assert run_local.main(argv(pack(tmp_path / "pack"), work, **options), complete=FakeModel(lane_script("50\n"))) == 0
+    assert run_record(work)["task"]["model"] == {
+        "model": "openrouter/deepseek/deepseek-v4.1-flash-1214", "base_url": "https://openrouter.ai/api/v1",
+        "max_output_tokens": 500, "in_micro_usd_per_1m": 100_000, "out_micro_usd_per_1m": out, "key_env": ""}
+
+
+@pytest.mark.parametrize("missing", ["base-url", "in-usd-per-1m", "out-usd-per-1m"])
+def test_your_own_model_needs_its_address_and_prices(tmp_path, capsys, missing):
+    model, work = FakeModel([]), tmp_path / "work"
+    assert run_local.main(argv(pack(tmp_path / "pack"), work, **{missing: None}), complete=model) == 2
+    assert f"--{missing}" in capsys.readouterr().err and not work.exists() and not model.calls
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_an_empty_key_variable_stops_before_any_call(tmp_path, capsys, monkeypatch, value):
+    monkeypatch.delenv("MY_GATEWAY_KEY", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MY_GATEWAY_KEY", value)
+    model, work = FakeModel([]), tmp_path / "work"
+    assert run_local.main(argv(pack(tmp_path / "pack"), work, **{"key-env": "MY_GATEWAY_KEY"}), complete=model) == 2
+    assert "MY_GATEWAY_KEY" in capsys.readouterr().err and not work.exists() and not model.calls
+
+
+def test_the_key_value_is_not_written_to_run_json(tmp_path, monkeypatch):
+    monkeypatch.setenv("MY_GATEWAY_KEY", "value-that-must-stay-out")
+    work = tmp_path / "work"
+    argument = argv(pack(tmp_path / "pack"), work, **{"key-env": "MY_GATEWAY_KEY"})
+    assert run_local.main(argument, complete=FakeModel(lane_script("50\n"))) == 0
+    assert run_record(work)["task"]["model"]["key_env"] == "MY_GATEWAY_KEY"
+    assert "value-that-must-stay-out" not in (work / "run.json").read_text()
