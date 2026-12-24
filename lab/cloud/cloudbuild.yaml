@@ -1,0 +1,6 @@
+# Run from the repository root, giving the image name in the _IMAGE substitution.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, lab/cloud/Dockerfile, -t, "${_IMAGE}", .]
+images:
+  - "${_IMAGE}"

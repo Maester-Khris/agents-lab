@@ -1,0 +1,30 @@
+# What is sent to build the cloud image. Everything is left out unless named here.
+# Never allow lab/ as a whole: it holds private folders that git ignores.
+**
+
+!lab/
+!lab/cloud/
+!lab/cloud/**
+!lab/host/
+!lab/host/*.py
+!lab/job/
+!lab/job/wrapper/
+!lab/job/wrapper/*.py
+
+!examples/
+!examples/llm-chat-blocking/
+!examples/llm-chat-blocking/task.json
+!examples/llm-chat-blocking/setup.sh
+!examples/llm-chat-blocking/source/
+!examples/llm-chat-blocking/source/**
+!examples/llm-chat-blocking/hidden/
+!examples/llm-chat-blocking/hidden/**
+
+# Also left out of the folders allowed above. These stay last: a later line wins.
+__pycache__/
+*.pyc
+.env
+.env.*
+*.env
+*.pem
+.secrets/
