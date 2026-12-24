@@ -188,6 +188,7 @@ class FirestoreStore:
         self._clock, self._max_attempts = clock, max_attempts
         # Every write of a run goes through its one document. This process's threads take turns, or they abort each
         # other until the retries run out; other processes are held off by the transaction.
+        # ponytail: one lock for all runs; one per run if a process ever drives several at once.
         self._lock = threading.Lock()
 
     def _ref(self, run_id):

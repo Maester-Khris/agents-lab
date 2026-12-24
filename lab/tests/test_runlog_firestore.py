@@ -54,3 +54,10 @@ def test_a_retried_transaction_admits_again_and_reads_the_clock_once(firestore_c
     assert aborted and len(seen) == 2 and event["started_at"] == 1001
     assert store.totals("r")["spent_micro_usd"] == 200 and store.totals("r")["model_calls"] == 1
     assert len(store.events("r")) == 1
+
+
+def test_two_processes_creating_one_run_agree_on_who_made_it(firestore_client, collection):
+    stores = [FirestoreStore(firestore_client, collection=collection) for _ in range(2)]
+    with ThreadPoolExecutor(2) as pool:
+        made = list(pool.map(lambda store: store.create("r", "demo", CAPS), stores))
+    assert sorted(created for _, created in made) == [False, True] and made[0][0] == made[1][0]
