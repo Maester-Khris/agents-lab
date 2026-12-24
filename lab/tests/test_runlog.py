@@ -2,13 +2,13 @@
 import pytest
 
 import runlog
-from runlog import Conflict, MemoryStore, StaleWriter
+from runlog import Conflict, StaleWriter
 
 
 @pytest.fixture
-def store():
+def store(make_store):
     ticks = iter(range(1000, 2000))
-    s = MemoryStore(clock=lambda: next(ticks))
+    s = make_store(clock=lambda: next(ticks))
     s.create("r1", "demo", {"max_model_calls": 3})
     return s
 
@@ -162,3 +162,43 @@ def test_an_event_carries_everything_the_accounting_needs(store):
     assert (event["reserved_micro_usd"], event["lost_micro_usd"]) == (450, 400)
     done = store.finish("r1", "plan", 0, "x", cost_micro_usd=7)
     assert done["lost_micro_usd"] == 400 and store.totals("r1")["spent_micro_usd"] == 407
+
+
+@pytest.mark.parametrize("run_id", ["", "a/b", "../x", ".", "..", "__name__", "x" * 2000, "caf\u00e9 \u2713"])
+def test_any_run_id_names_its_own_run(store, run_id):
+    with pytest.raises(KeyError):
+        store.get(run_id)
+    assert store.create(run_id, "t", {})[1]
+    store.begin(run_id, "plan", 0, "model", {})
+    assert len(store.events(run_id)) == 1 and store.events("r1") == []
+    run = store.get(run_id)
+    assert run["run_id"] == run_id
+    assert set(run) == {"run_id", "task", "caps", "status", "fence", "created_at"}
+
+
+def test_awkward_keys_and_deep_values_survive(store):
+    store.begin("r1", "lane:alpha#1", 0, "tool", {})
+    store.begin("r1", "lane:alpha#1", "0", "tool", {})
+    store.begin("r1", "a/b", "../x", "tool", {})
+    deep = [[1, [2]]]
+    for _ in range(30):
+        deep = {"a": deep}
+    store.finish("r1", "lane:alpha#1", 0, deep)
+    assert store.events("r1")[0]["response"] == deep
+    assert [e["step"] for e in store.events("r1")] == [0, "0", "../x"]
+
+
+def test_events_keep_the_order_they_began_in(store):
+    for step in range(12):
+        store.begin("r1", "act", step, "tool", {})
+    assert [(e["seq"], e["step"]) for e in store.events("r1")] == [(n, n) for n in range(12)]
+
+
+@pytest.mark.parametrize("call", [
+    lambda s: s.get("nope"), lambda s: s.events("nope"), lambda s: s.totals("nope"), lambda s: s.take_over("nope"),
+    lambda s: s.set_status("nope", "running"), lambda s: s.begin("nope", "plan", 0, "model", {}),
+    lambda s: s.finish("nope", "plan", 0, "x"),
+])
+def test_an_unknown_run_is_refused(store, call):
+    with pytest.raises(KeyError):
+        call(store)
