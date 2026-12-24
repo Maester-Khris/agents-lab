@@ -4,7 +4,9 @@
 `final` answers once per run with pass or fail and nothing else; the numbers stay in the run log for the host.
 Known limit: the candidate's code shares the sandbox with the hidden check.
 """
+import base64
 import hashlib
+import json
 import subprocess
 import sys
 import threading
@@ -18,6 +20,7 @@ import verdict  # noqa: E402
 from runlog import Conflict  # noqa: E402
 
 PATCH_LIMIT = 2_000_000
+KEEP_LIMIT = 900_000  # a Firestore document holds 1 MiB, and the event shares it with the verdict
 DEV, FINAL = "verifier-dev", "verifier-final"
 
 
@@ -27,6 +30,17 @@ class DevLimit(Exception):
 
 class VerifierError(Exception):
     """The check could not run; this says nothing about the patch."""
+
+
+def _kept(patch: bytes) -> dict:
+    """The patch as the run record stores it: whole, or only its size."""
+    try:
+        field, value = "text", patch.decode("utf-8")
+    except UnicodeDecodeError:
+        field, value = "base64", base64.b64encode(patch).decode("ascii")
+    if len(json.dumps(value)) > KEEP_LIMIT:  # measured as stored: escaping can double it, or worse
+        return {"not_kept": len(patch)}
+    return {field: value}
 
 
 class Verifier:
@@ -76,7 +90,9 @@ class Verifier:
         digest = hashlib.sha256(patch).hexdigest()
         with self._lock:
             # One fixed step with the patch in the request: the log itself refuses a second patch (Conflict).
-            event = self.store.begin(self.run_id, FINAL, "final", "tool", {"patch": digest}, fence=self.fence)
+            # The request is kept, written before grading: the patch file does not outlive a cloud job.
+            event = self.store.begin(self.run_id, FINAL, "final", "tool", {"patch": digest, **_kept(patch)},
+                                     fence=self.fence, keep_request=True)
             if event["state"] != "done":
                 event = self.store.finish(self.run_id, FINAL, "final", self._grade(patch, final=True),
                                           fence=self.fence)

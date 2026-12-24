@@ -1,7 +1,8 @@
 """Run record and event log, in memory or on Firestore.
 
 Each model and tool call is written before and after it runs, so a killed
-run can be replayed from the log without paying twice.
+run can be replayed from the log without paying twice. Of a request only its hash is stored, unless the caller
+asks to keep it.
 """
 import functools
 import hashlib
@@ -86,7 +87,8 @@ class MemoryStore:
             run["fence"] += 1
             return run["fence"]
 
-    def begin(self, run_id, node, step, kind, request, *, fence=0, reserve_micro_usd=0, admit=None):
+    def begin(self, run_id, node, step, kind, request, *, fence=0, reserve_micro_usd=0, admit=None,
+              keep_request=False):
         if kind not in _KINDS:
             raise ValueError(f"unknown kind: {kind!r}")
         req_hash = _hash_request(request)
@@ -115,6 +117,8 @@ class MemoryStore:
                     "cost_micro_usd": 0, "response": None,
                     "started_at": self._clock(), "finished_at": None,
                 }
+                if keep_request:
+                    event["request"] = _jcopy(request)
                 entry["events"].append(event)
                 entry["by_key"][key] = event
                 return _jcopy(event)
@@ -257,7 +261,8 @@ class FirestoreStore:
 
         return self._transact(work)
 
-    def begin(self, run_id, node, step, kind, request, *, fence=0, reserve_micro_usd=0, admit=None):
+    def begin(self, run_id, node, step, kind, request, *, fence=0, reserve_micro_usd=0, admit=None,
+              keep_request=False):
         if kind not in _KINDS:
             raise ValueError(f"unknown kind: {kind!r}")
         req_hash = _hash_request(request)
@@ -288,6 +293,8 @@ class FirestoreStore:
                     "cost_micro_usd": 0, "response": None,
                     "started_at": now(), "finished_at": None,
                 }
+                if keep_request:
+                    event["request"] = _jcopy(request)
                 totals["steps"] += 1
             else:
                 event["lost_micro_usd"] += event["attempt_micro_usd"]
