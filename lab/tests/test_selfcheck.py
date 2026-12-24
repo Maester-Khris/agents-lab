@@ -76,6 +76,13 @@ def test_main_exits_1_and_prints_each_problem(monkeypatch, capsys):
     assert "first problem" in printed.out + printed.err and "second problem" in printed.out + printed.err
 
 
+def test_main_says_so_when_clean(monkeypatch, capsys):
+    """A silent success looks the same as a job whose command never ran the check."""
+    monkeypatch.setattr(selfcheck, "problems", lambda: [])
+    selfcheck.main()
+    assert "self-check passed" in capsys.readouterr().out
+
+
 def test_main_exits_0_when_clean(monkeypatch):
     monkeypatch.setattr(selfcheck, "problems", lambda: [])
     assert selfcheck.main() == 0

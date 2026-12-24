@@ -8,6 +8,12 @@ variables {
   max_model_calls    = 50
   token_ceiling      = 400000
   max_output_tokens  = 4000
+  # `terraform test` also loads terraform.tfvars, so anything it may set is pinned here.
+  image          = ""
+  model          = ""
+  base_url       = ""
+  in_usd_per_1m  = ""
+  out_usd_per_1m = ""
 }
 
 run "no_image_no_job" {
@@ -29,11 +35,11 @@ run "the_job_runs_once_and_only_after_the_self_check" {
     condition = (
       google_cloud_run_v2_job.run[0].template[0].task_count == 1
       && google_cloud_run_v2_job.run[0].template[0].template[0].max_retries == 0
-      && google_cloud_run_v2_job.run[0].template[0].template[0].timeout == "1800s"
+      && google_cloud_run_v2_job.run[0].template[0].template[0].timeout == "3900s"
       && google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].resources[0].limits["cpu"] == "2"
       && google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].resources[0].limits["memory"] == "4Gi"
     )
-    error_message = "one task, no retry, a hard timeout, 2 CPU and 4 GiB"
+    error_message = "one task, no retry, a 65 minute limit, 2 CPU and 4 GiB"
   }
 
   assert {
@@ -132,4 +138,46 @@ run "an_address_without_a_model_is_refused" {
     base_url = "https://gateway.example.com/v1"
   }
   expect_failures = [var.model]
+}
+
+# Applied against the mock, so the values only known after an apply can be compared. Still offline.
+run "the_job_and_its_identities_are_wired_together" {
+  command = apply
+  variables {
+    image = "us-central1-docker.pkg.dev/test-project/lab/run@sha256:0000"
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.run[0].template[0].template[0].service_account == google_service_account.run.email
+    error_message = "the job must run as its own identity, never the default one"
+  }
+  assert {
+    condition = (
+      google_project_iam_member.run_records.member == "serviceAccount:${google_service_account.run.email}"
+      && google_secret_manager_secret_iam_member.model_key.member == "serviceAccount:${google_service_account.run.email}"
+      && google_secret_manager_secret_iam_member.model_key.secret_id == google_secret_manager_secret.model_key.id
+    )
+    error_message = "the two roles go to the job identity, on the one secret"
+  }
+  assert {
+    condition = (
+      google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].image == var.image
+      && google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].command == tolist(["sh", "-c"])
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].args) == 1
+    )
+    error_message = "the built image, and one shell command"
+  }
+  assert {
+    condition = (
+      { for e in google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].env : e.name => e.value if length(e.value_source) == 0 }
+      == { GOOGLE_CLOUD_PROJECT = "test-project" }
+      && { for e in google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].env : e.name => e.value_source[0].secret_key_ref[0].secret if length(e.value_source) > 0 }
+      == { MY_MODEL_KEY = google_secret_manager_secret.model_key.secret_id }
+    )
+    error_message = "the project, and the key from the secret under the name run_local is told"
+  }
+  assert {
+    condition     = tonumber(trimsuffix(google_cloud_run_v2_job.run[0].template[0].template[0].timeout, "s")) >= jsondecode(file("../examples/llm-chat-blocking/task.json")).caps.minutes * 60 + 300
+    error_message = "the run's own deadline must end it, with a verdict, before the job is killed"
+  }
 }
