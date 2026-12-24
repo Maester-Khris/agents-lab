@@ -24,3 +24,9 @@ artifacts/
 
 # Optional local word list read by some tests
 lab/tests/banned-words.local.json
+
+# Terraform: downloaded providers, state and the owner's own values
+infra/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
