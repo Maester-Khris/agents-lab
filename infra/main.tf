@@ -97,7 +97,7 @@ resource "google_secret_manager_secret_iam_member" "model_key" {
   member    = "serviceAccount:${google_service_account.run.email}"
 }
 
-# Cloud Build runs as the default compute identity, which may have no roles at all.
+# Cloud Build runs as the default compute identity. A project may give it no roles (ours), or Editor already.
 data "google_compute_default_service_account" "build" {
   depends_on = [google_project_service.needed]
 }
@@ -127,8 +127,8 @@ resource "google_cloud_run_v2_job" "run" {
     task_count = 1
     template {
       service_account = google_service_account.run.email
-      max_retries     = 0 # a retry would spend the money again
-      timeout         = "1800s"
+      max_retries     = 0       # a retry would spend the money again
+      timeout         = "3900s" # past the pack's 60 minute deadline, so a long run ends with a verdict
       containers {
         image   = var.image
         command = ["sh", "-c"]

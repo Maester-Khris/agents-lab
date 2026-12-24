@@ -1,6 +1,6 @@
 # Copy to terraform.tfvars (git-ignored) and fill in.
 project_id         = "your-project-id"
-model_key_env_name = "LAB_MODEL_KEY" # any name; the value is added to the secret by hand, never written here
+model_key_env_name = "REPLACE_ME" # any variable name in capitals; the value is added to the secret by hand
 
 # What one run may cost, at most.
 max_usd           = 0.5
