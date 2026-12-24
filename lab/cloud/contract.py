@@ -37,6 +37,7 @@ class Model:
     max_output_tokens: int
     in_micro_usd_per_1m: int
     out_micro_usd_per_1m: int
+    key_env: str = ""  # the name of the variable holding the key, never the key: this is kept in the run log
 
     def __post_init__(self):
         # A free or unlimited model would make the reserve meaningless; give a free one a nominal price.

@@ -194,3 +194,44 @@ def test_an_interrupted_call_is_made_again_and_counted_twice(tmp_path):
     assert call(spec)["content"] == "ok"
     e = event(spec)
     assert e["attempts"] == 2 and e["lost_micro_usd"] == reserve_micro_usd(MESSAGES, [], 100, **RATES)
+
+
+def sent(monkeypatch, model):
+    """The arguments one call to this model hands to LiteLLM."""
+    import litellm
+    seen = {}
+
+    async def fake(**kwargs):
+        seen.update(kwargs)
+        message = SimpleNamespace(content="ok", tool_calls=None)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=None)
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    run(litellm_complete(model)(MESSAGES, [], 64))
+    return seen
+
+
+def test_an_openrouter_call_carries_the_price_ceiling(monkeypatch):
+    """OpenRouter lists its cheapest host's price; without a ceiling the dollar cap would undercount."""
+    model = Model("openrouter/a/b", "http://x/v1", 100, 100_000, 400_000)
+    assert sent(monkeypatch, model)["extra_body"] == {"provider": {"max_price": {"prompt": 0.1, "completion": 0.4}}}
+
+
+def test_another_provider_gets_no_ceiling(monkeypatch):
+    assert "extra_body" not in sent(monkeypatch, Model("openai/m", "http://x/v1", 100, 100_000, 400_000))
+
+
+def test_the_key_is_read_from_the_named_variable(monkeypatch):
+    monkeypatch.setenv("MY_GATEWAY_KEY", "the-value")
+    model = Model("openai/m", "http://x/v1", 100, 1, 1, key_env="MY_GATEWAY_KEY")
+    assert sent(monkeypatch, model)["api_key"] == "the-value"
+
+
+@pytest.mark.parametrize("name, url, capped", [
+    ("openai/deepseek/x", "https://openrouter.ai/api/v1", True),
+    ("deepseek/x", "https://eu.openrouter.ai/api/v1", True),
+    ("openai/m", "https://openrouter.ai.example.com/v1", False),
+])
+def test_the_ceiling_follows_the_address_too(monkeypatch, name, url, capped):
+    """OpenRouter reached as an OpenAI-compatible link is still OpenRouter."""
+    assert ("extra_body" in sent(monkeypatch, Model(name, url, 100, 100_000, 400_000))) is capped

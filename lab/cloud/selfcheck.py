@@ -24,7 +24,7 @@ NAMESPACES = {"pid_ns": ("pid", "process"), "net_ns": ("net", "network")}
 
 # Runs inside the sandbox. Its last line is the report.
 PROBE = """\
-import json, os, socket, sys
+import glob, json, os, socket, sys
 planted, name, harness, targets = json.loads(sys.argv[1])
 
 def readable(path):
@@ -35,6 +35,13 @@ def readable(path):
     except OSError:
         return False
 
+def holds_it(environ):
+    try:
+        with open(environ, "rb") as file:
+            return any(entry.startswith(name.encode() + b"=") for entry in file.read().split(b"\\0"))
+    except OSError:
+        return False
+
 def reachable(host, port):
     try:
         socket.create_connection((host, port), timeout=3).close()
@@ -42,7 +49,8 @@ def reachable(host, port):
     except OSError:
         return False
 
-print(json.dumps({"file": readable(planted), "env": name in os.environ, "harness": readable(harness),
+print(json.dumps({"file": readable(planted), "env": name in os.environ or any(map(holds_it, glob.glob("/proc/[0-9]*/environ"))),
+                  "harness": readable(harness),
                   "network": [reachable(host, port) for host, port in targets],
                   "root": os.listdir("/"), "usr_readonly": bool(os.statvfs("/usr").f_flag & os.ST_RDONLY),
                   "pid_ns": os.readlink("/proc/self/ns/pid"), "net_ns": os.readlink("/proc/self/ns/net")}))

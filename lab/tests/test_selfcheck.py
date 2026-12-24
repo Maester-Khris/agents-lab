@@ -152,3 +152,19 @@ def clean_run():
 def test_a_clean_report_counts_only_from_a_probe_that_finished_properly(clean_run, spoil):
     code, out, err, _ = clean_run
     assert selfcheck.problems(run=lambda command, repo_dir, *, timeout: spoil(code, out, err))
+
+
+# bwrap started the way it was before the fix: with the job's variables, which stay readable in /proc.
+LEAKY = """#!{python}
+import os, re, sys
+name = re.search(r"SELFCHECK_[0-9a-f]+", " ".join(sys.argv)).group()
+os.execve("/usr/bin/bwrap", ["bwrap", *sys.argv[1:]], {{name: "left in bwrap's own environment"}})
+"""
+
+
+def test_a_variable_left_in_another_process_of_the_sandbox_is_reported(tmp_path, monkeypatch):
+    wrapper = tmp_path / "bwrap"
+    wrapper.write_text(LEAKY.format(python=sys.executable))
+    wrapper.chmod(0o755)
+    monkeypatch.setattr(verdict, "BWRAP", str(wrapper))
+    assert "planted environment variable" in "\n".join(selfcheck.problems())

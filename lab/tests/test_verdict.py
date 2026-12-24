@@ -270,3 +270,11 @@ def test_the_sandbox_links_python_and_python3_to_the_first_that_exists(tmp_path,
     monkeypatch.setattr(verdict, "PYTHON_PATHS", ("/usr/nonexistent", "/usr/bin/true"))
     code, out, err, _ = verdict._run_sandboxed("readlink /tmp/bin/python /tmp/bin/python3", tmp_path, timeout=30)
     assert (code, out) == (0, "/usr/bin/true\n/usr/bin/true\n"), err
+
+
+def test_no_process_in_the_sandbox_holds_the_host_environment(tmp_path, monkeypatch):
+    """bwrap stays on as the sandbox's first process, and --clearenv does not clear its own environment."""
+    monkeypatch.setenv("PLANTED_FOR_TEST", "value-that-must-stay-out")
+    _, out, err, _ = verdict._run_sandboxed("cat /proc/[0-9]*/environ | tr '\\0' '\\n'", tmp_path, timeout=30)
+    assert "value-that-must-stay-out" not in out, "a command in the sandbox can read the host environment"
+    assert "PATH=/tmp/bin" in out, err  # the command's own environment was read, so the search itself works
