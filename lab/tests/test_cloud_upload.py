@@ -17,6 +17,8 @@ WANTED = {
     "examples/llm-chat-blocking/task.json", "examples/llm-chat-blocking/setup.sh",
     "examples/llm-chat-blocking/source/app.py", "examples/llm-chat-blocking/source/tests/test_app.py",
     "examples/llm-chat-blocking/hidden/bench.py",
+    "examples/llm-chat-blocking/source/llm_client.py", "examples/llm-chat-blocking/source/README.md",
+    "examples/llm-chat-blocking/source/scripts/quick_load.py",
 }
 PRIVATE = {
     ".env", "artifacts/notes.md", "lab/cloud/.env", "lab/cloud/__pycache__/contract.cpython-312.pyc",
@@ -24,6 +26,11 @@ PRIVATE = {
     "lab/host/lab-state/state.json", "lab/host/director-login.sh", "lab/job/SPEC.md", "lab/job/ref/base",
     "lab/job/results-measurement/out.txt", "lab/job/pod/RUN.md", "examples/llm-chat-blocking/repo/app.py",
     "docs/decisions.md", "secret.txt",
+    # Left by local runs inside folders that are partly uploaded.
+    "lab/cloud/results/run.json", "lab/cloud/run.jsonl", "lab/cloud/work/run.json", "lab/cloud/artifacts/notes.md",
+    "lab/cloud/.venv/pyvenv.cfg", "lab/cloud/sa-key.json", "lab/cloud/.netrc",
+    "examples/llm-chat-blocking/source/data/session.jsonl", "examples/llm-chat-blocking/source/results/out.json",
+    "examples/llm-chat-blocking/source/.venv/pyvenv.cfg", "examples/llm-chat-blocking/hidden/results.json",
 }
 
 
@@ -41,6 +48,15 @@ def test_only_the_program_is_uploaded(tmp_path):
         (tmp_path / name).write_text("x")
     shutil.copy(ROOT / ".gcloudignore", tmp_path / ".gcloudignore")
     assert _listed(tmp_path) == WANTED
+
+
+@needs_gcloud
+def test_every_tracked_file_of_the_example_pack_is_uploaded():
+    """The patterns name file types, so a new kind of pack file must not be dropped unnoticed."""
+    pack = "examples/llm-chat-blocking"
+    tracked = subprocess.run(["git", "ls-files", f"{pack}/source", f"{pack}/hidden"], cwd=ROOT,
+                             capture_output=True, text=True, check=True).stdout.split()
+    assert tracked and set(tracked) <= _listed(ROOT)
 
 
 @needs_gcloud
