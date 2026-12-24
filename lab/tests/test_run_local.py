@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 import run_local
 from contract import FakeModel
 from helpers import make_repo
+from runlog import FirestoreStore
 from test_cloud_end_to_end import SCORE, lane_script
 
 
@@ -86,3 +88,25 @@ def test_bad_input_is_refused_before_anything_runs(tmp_path, capsys):
     assert run_local.main(argv(tmp_path / "no-pack", tmp_path / "w2"), complete=model) == 2
     assert (used / "run.json").read_text() == "an earlier run" and not model.calls
     assert capsys.readouterr().err
+
+
+def test_a_run_can_be_kept_in_firestore_and_its_id_is_used_once(tmp_path, capsys, firestore_client, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test")
+    source, run_id = pack(tmp_path / "pack"), f"run-{uuid.uuid4().hex}"
+    kept = {"store": "firestore", "run-id": run_id}
+    model = FakeModel(lane_script("50\n"))
+    assert run_local.main(argv(source, tmp_path / "work", **kept), complete=model) == 0
+    run = FirestoreStore(firestore_client).get(run_id)
+    assert run["status"] == "passed"
+    assert json.loads((tmp_path / "work" / "run.json").read_text())["run"] == run
+
+    again = FakeModel([])
+    assert run_local.main(argv(source, tmp_path / "again", **kept), complete=again) == 2
+    assert not again.calls and run_id in capsys.readouterr().err
+    assert not (tmp_path / "again" / "run.json").exists()
+
+
+def test_a_kept_run_must_be_named(tmp_path, capsys):
+    model = FakeModel([])
+    assert run_local.main(argv(pack(tmp_path / "pack"), tmp_path / "work", store="firestore"), complete=model) == 2
+    assert "--run-id" in capsys.readouterr().err and not (tmp_path / "work").exists() and not model.calls
