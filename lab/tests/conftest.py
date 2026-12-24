@@ -1,5 +1,8 @@
 """Import paths for the lab's own code."""
+import os
 import sys
+import time
+import uuid
 from pathlib import Path
 
 LAB = Path(__file__).resolve().parent.parent
@@ -26,6 +29,26 @@ def make_pack(root, lanes=("alpha", "beta")):
     (root / "hidden").mkdir(exist_ok=True)
     (root / "hidden" / "bench.py").write_text("HIDDEN FINAL CHECK")
     return root
+
+
+@pytest.fixture
+def firestore_client():
+    """A client on the local Firestore emulator; CI may not skip these tests."""
+    if not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+        (pytest.fail if os.environ.get("CI") else pytest.skip)("set FIRESTORE_EMULATOR_HOST to test the Firestore store")
+    from google.cloud import firestore
+    return firestore.Client(project="test")
+
+
+@pytest.fixture(params=["memory", "firestore"])
+def make_store(request):
+    """Build an empty run log of each kind: `make_store(clock=...)`."""
+    if request.param == "memory":
+        from runlog import MemoryStore
+        return MemoryStore
+    client = request.getfixturevalue("firestore_client")
+    from runlog import FirestoreStore
+    return lambda clock=time.time: FirestoreStore(client, collection=f"runs-{uuid.uuid4().hex}", clock=clock)
 
 
 @pytest.fixture
