@@ -1,4 +1,5 @@
 """Model calls: logged before and after, paid once, retried once, never leaking the provider's text."""
+import asyncio
 import dataclasses
 from types import SimpleNamespace
 
@@ -82,8 +83,34 @@ def test_a_second_failure_gives_up_and_stays_started(tmp_path):
     assert str(err.value) == "Status:503" and len(model.calls) == 2 and event(spec)["state"] == "started"
 
 
-@pytest.mark.parametrize("error,text", [(Status(400), "Status:400"), (Status(429), "Status:429"),
-                                        (RuntimeError("sk-secret"), "RuntimeError")])
+@pytest.fixture
+def waits(monkeypatch):
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    return slept
+
+
+def test_a_rate_limit_is_waited_out(tmp_path, waits):
+    spec = make_spec(tmp_path, complete=FakeModel([Status(429), Status(429), "ok"]))
+    assert call(spec)["content"] == "ok"
+    e = event(spec)
+    assert waits == [30, 90] and e["attempts"] == 3 and e["lost_micro_usd"] == 2 * e["attempt_micro_usd"]
+
+
+def test_a_rate_limit_that_stays_gives_up(tmp_path, waits):
+    model = FakeModel([Status(429), Status(429), Status(429), "never"])
+    spec = make_spec(tmp_path, complete=model)
+    with pytest.raises(ModelCallError) as err:
+        call(spec)
+    assert str(err.value) == "Status:429" and len(model.calls) == 3 and event(spec)["state"] == "started"
+    assert waits == [30, 90] and err.value.__context__ is None
+
+
+@pytest.mark.parametrize("error,text", [(Status(400), "Status:400"), (RuntimeError("sk-secret"), "RuntimeError")])
 def test_other_errors_are_not_retried_or_quoted(tmp_path, error, text):
     model = FakeModel([error, "never"])
     spec = make_spec(tmp_path, complete=model)
