@@ -249,3 +249,16 @@ def test_the_researchers_copy_of_a_pack_cannot_grade(tmp_path):
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 2 and "withheld" in done.stderr
     assert not list(world.results.glob("*/verdict.json"))
+
+
+def test_a_verdict_stays_small_whatever_the_candidate_does(tmp_path):
+    world = World(tmp_path)
+    task = json.loads((world.pack / "task.json").read_text())
+    task["check"]["dev"]["command"] = "sh noisy.sh"
+    (world.pack / "task.json").write_text(json.dumps(task))
+    many = {f"added/{n}.txt": "x\n" for n in range(300)}
+    world.lane({**many, "noisy.sh": "head -c 900000 /dev/zero | tr '\\0' x >&2\nexit 1\n"})
+    code, result = world.run()
+    assert code == 1 and result["reason"].startswith("dev check failed (xxx")
+    assert len(result["reason"]) < 5000 and len(result["changed"]) == 100
+    assert len(json.dumps(result)) < 100_000

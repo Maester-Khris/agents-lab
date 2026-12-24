@@ -34,6 +34,8 @@ import taskpack  # noqa: E402
 BWRAP = "bwrap"
 # Bounds on untrusted runs: how much of each output stream is kept, and the largest file a run may write.
 OUTPUT_TAIL = 1_000_000
+# Candidate code chooses what a verdict quotes, and the verdict is stored: keep it small.
+REASON_LIMIT, CHANGED_LIMIT, PATH_LIMIT = 4_000, 100, 500
 FILE_LIMIT = 256 * 1024 * 1024
 
 
@@ -356,12 +358,12 @@ def _make_verdict(
 ) -> dict:
     return {
         "verdict": verdict,
-        "reason": reason,
+        "reason": reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT] + " [cut]",
         "baseline": baseline,
         "candidate": candidate,
         "gain": gain,
         "min_gain": min_gain,
-        "changed": changed if changed is not None else [],
+        "changed": [path[:PATH_LIMIT] for path in (changed or [])[:CHANGED_LIMIT]],
     }
 
 
