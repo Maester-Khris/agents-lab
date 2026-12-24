@@ -2,7 +2,8 @@
 """Run one task pack on this machine: director and researchers in one process, to a verdict.
 
 The run log is in memory, or in Firestore with `--store firestore`; either way it is written to WORK/run.json at the
-end, also after a crash. This entry point only starts new runs: a lane's files are local, so none can be resumed. LiteLLM reads the model provider's key from the environment; there is no option for it.
+end, also after a crash. This entry point only starts new runs: a lane's files are local, so none can be resumed.
+LiteLLM reads the model provider's key from the environment; there is no option for it.
 """
 from __future__ import annotations
 
