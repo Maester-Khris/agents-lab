@@ -33,3 +33,35 @@ Nothing at our size: one database per project has a free daily quota (1 GiB stor
 ### Default service account
 Turning on Compute Engine creates a default service account with the Editor role, and a job deployed without an
 identity runs as it. Decision: every job names its own identity, and candidate code never runs under the default one.
+
+## Running candidate code on Cloud Run, checked 2026-12-24
+
+Checked with two short jobs in us-central1, one probe each, using public Python images. One run of each, so these show
+what can work, not how reliably.
+
+### bwrap: works in a job
+bwrap started with all namespaces, network included, as root and as an unprivileged user. So did `unshare -n` and
+`unshare -rn`. Only a trivial command was run inside it, not the verdict code.
+
+### Cloud Run sandbox with its own image: holds
+The feature is pre-release (beta job setting). The sandbox was started from a template image, inside the job.
+- A file planted in the job's container, another lane's folder and the job's environment were not visible.
+- No network: name lookup, a public address and the metadata server all failed.
+- A shared in-memory folder passed input in and output back; input and output also worked over stdin and stdout.
+- A server and its client inside one sandbox could talk over loopback.
+- Starting a one-shot sandbox took about 0.2 s.
+- `ulimit` held for memory and process count.
+- Without limits, a memory hog and a fork bomb each killed their own sandbox; the job went on and started the next one.
+  The sandbox shares the job's memory, so a missing report must count as invalid, never as a pass.
+- Giving up on a call leaves a detached sandbox running; it has to be deleted by force.
+
+Without a template the sandbox could read the job container's files, the planted one included. Never run candidate code
+that way.
+
+Decision (2026-12-24): bwrap carries the first cloud verdict; the Cloud Run sandbox comes later.
+- Why bwrap first: it is the runner that exists and is tested, it was seen to start inside a job, and it depends on no
+  pre-release feature. It is the shortest way to a verified verdict.
+- What that accepts: candidate code still shares its sandbox with the hidden check, as it does locally; nothing limits
+  its memory or process count; its dependencies are built into the job's image, one image per set.
+- Why the sandbox later: an image per task, the job's files out of reach and a memory hog contained, for the price of a
+  new runner and a beta job setting.
