@@ -266,7 +266,7 @@ def test_a_verdict_stays_small_whatever_the_candidate_does(tmp_path):
 
 def test_the_sandbox_links_python_and_python3_to_the_first_that_exists(tmp_path, monkeypatch):
     """A container image may keep Python outside /usr/bin, so the sandbox takes it from a list."""
-    monkeypatch.setattr(verdict, "PYTHON_PATHS", ("/usr/nonexistent", "/usr/bin/python3"))
-    code, out, err, _ = verdict._run_sandboxed(
-        "command -v python; command -v python3; python3 -c 'print(1)'", tmp_path, timeout=30)
-    assert (code, out) == (0, "/tmp/bin/python\n/tmp/bin/python3\n1\n"), err
+    assert verdict.PYTHON_PATHS == ("/usr/bin/python3", "/usr/local/bin/python3")
+    monkeypatch.setattr(verdict, "PYTHON_PATHS", ("/usr/nonexistent", "/usr/bin/true"))
+    code, out, err, _ = verdict._run_sandboxed("readlink /tmp/bin/python /tmp/bin/python3", tmp_path, timeout=30)
+    assert (code, out) == (0, "/usr/bin/true\n/usr/bin/true\n"), err
