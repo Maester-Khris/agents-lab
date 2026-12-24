@@ -125,3 +125,11 @@ run "the_build_can_read_its_source_write_logs_and_push_to_the_one_repository" {
     error_message = "push rights on the one repository only"
   }
 }
+
+run "an_address_without_a_model_is_refused" {
+  command = plan
+  variables {
+    base_url = "https://gateway.example.com/v1"
+  }
+  expect_failures = [var.model]
+}
