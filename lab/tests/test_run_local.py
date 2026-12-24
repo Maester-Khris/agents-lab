@@ -144,7 +144,7 @@ def test_an_empty_key_variable_stops_before_any_call(tmp_path, capsys, monkeypat
         monkeypatch.setenv("MY_GATEWAY_KEY", value)
     model, work = FakeModel([]), tmp_path / "work"
     assert run_local.main(argv(pack(tmp_path / "pack"), work, **{"key-env": "MY_GATEWAY_KEY"}), complete=model) == 2
-    assert "MY_GATEWAY_KEY" in capsys.readouterr().err and not work.exists() and not model.calls
+    assert "--key-env" in capsys.readouterr().err and not work.exists() and not model.calls
 
 
 def test_the_key_value_is_not_written_to_run_json(tmp_path, monkeypatch):
@@ -154,3 +154,18 @@ def test_the_key_value_is_not_written_to_run_json(tmp_path, monkeypatch):
     assert run_local.main(argument, complete=FakeModel(lane_script("50\n"))) == 0
     assert run_record(work)["task"]["model"]["key_env"] == "MY_GATEWAY_KEY"
     assert "value-that-must-stay-out" not in (work / "run.json").read_text()
+
+
+def test_the_default_model_is_never_sent_to_another_address(tmp_path, capsys):
+    """It would carry the default's key to that address, and count the default's prices for it."""
+    model, work = FakeModel([]), tmp_path / "work"
+    options = {**NO_MODEL, "base-url": "http://my-gateway.invalid/v1"}
+    assert run_local.main(argv(pack(tmp_path / "pack"), work, **options), complete=model) == 2
+    assert "--base-url needs --model" in capsys.readouterr().err and not work.exists() and not model.calls
+
+
+def test_a_key_typed_where_its_name_belongs_is_not_printed(tmp_path, capsys):
+    argument = argv(pack(tmp_path / "pack"), tmp_path / "work", **{"key-env": "value-typed-by-mistake"})
+    assert run_local.main(argument, complete=FakeModel([])) == 2
+    printed = capsys.readouterr()
+    assert "value-typed-by-mistake" not in printed.out + printed.err

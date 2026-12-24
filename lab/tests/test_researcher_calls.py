@@ -225,3 +225,13 @@ def test_the_key_is_read_from_the_named_variable(monkeypatch):
     monkeypatch.setenv("MY_GATEWAY_KEY", "the-value")
     model = Model("openai/m", "http://x/v1", 100, 1, 1, key_env="MY_GATEWAY_KEY")
     assert sent(monkeypatch, model)["api_key"] == "the-value"
+
+
+@pytest.mark.parametrize("name, url, capped", [
+    ("openai/deepseek/x", "https://openrouter.ai/api/v1", True),
+    ("deepseek/x", "https://eu.openrouter.ai/api/v1", True),
+    ("openai/m", "https://openrouter.ai.example.com/v1", False),
+])
+def test_the_ceiling_follows_the_address_too(monkeypatch, name, url, capped):
+    """OpenRouter reached as an OpenAI-compatible link is still OpenRouter."""
+    assert ("extra_body" in sent(monkeypatch, Model(name, url, 100, 100_000, 400_000))) is capped

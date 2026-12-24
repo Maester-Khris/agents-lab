@@ -91,6 +91,7 @@ def test_call_agy_command(tmp_path, monkeypatch):
     assert cmd[0] == "bwrap" and "/opt/agy" in cmd and "--sandbox" in cmd and "--clearenv" in cmd and "gemini-4-neon-high" in cmd
     assert not any("dangerously" in part for part in cmd)
     assert str(tmp_path) in cmd and kwargs["timeout"] == 600
+    assert kwargs["env"] == {}  # bwrap stays on inside the sandbox, holding whatever it was started with
 
 
 @pytest.mark.parametrize("run", [fake_run(code=1, out="x"), fake_run(out="  \n"),
@@ -121,7 +122,7 @@ def test_sandbox_really_hides_the_owners_files(tmp_path):
     (pack / "note").write_text("VISIBLE")
     secret.write_text("SECRET")
     prefix = sandbox_prefix(pack, tmp_path / "dhome")
-    done = subprocess.run([*prefix, "sh", "-c", f"cat note; cat {secret}; ls /home"], capture_output=True, text=True)
+    done = subprocess.run([*prefix, "sh", "-c", f"cat note; cat {secret}; ls /home"], capture_output=True, text=True, env={})
     assert "VISIBLE" in done.stdout and "SECRET" not in done.stdout
     assert done.stdout.split()[-1].endswith("director")
 
