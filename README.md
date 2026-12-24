@@ -20,7 +20,7 @@ The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the
 - `lab/job/wrapper/` task pack loader, hook, preflight, report gate, spec generator
 - `lab/job/pod/` rules and tools inside the pod
 - `lab/job/k8s/` cluster manifests, namespaced from the pack
-- `lab/cloud/` first pieces of the cloud layer, local for now: run record and event log (in memory), caps and admission gate, MCP server for the researcher's tools, verifier (capped dev check, pass or fail final verdict)
+- `lab/cloud/` the director and the researchers, run locally in one process with `run_local.py` (needs `requirements.txt`): run record and event log (in memory), caps and admission gate, MCP server for the researcher's tools, researcher, verifier (capped dev check, pass or fail final verdict)
 - `lab/tests/` test suite
 
 ## Tests
@@ -33,4 +33,12 @@ Some tests read an optional, untracked word list (`lab/tests/banned-words.local.
 
 ## Status
 
-The lab is tested, and the first example task pack is in (`examples/llm-chat-blocking`, an LLM chat service with a blocking-IO problem). The pieces in `lab/cloud/` are tested on their own; no agent uses them yet. PLANNED: the researcher agent, running the verifier apart from the candidate's code, and a cloud director deployed on Cloud Run with Terraform.
+The lab is tested, and the first example task pack is in (`examples/llm-chat-blocking`, an LLM chat service with a blocking-IO problem).
+
+The director and the researchers run locally through `lab/cloud/run_local.py`. On the example pack, with a free model, they reached a passing verdict. In the latest run (two lanes, 10 model calls each) p95 latency went from about 360 ms to 61 ms. These local runs execute the agents' commands in a bwrap sandbox without network, not in the minikube cluster, and it does not limit memory or process count.
+
+A passing verdict proves only what the checks test. An earlier run passed while dropping the durability flush, so the example's tests now require a flush before each reply and counts kept across a restart.
+
+The run log is in memory, so a run cannot be resumed. Nothing is deployed.
+
+PLANNED: a persistent run log, running the verifier apart from the candidate's code, and a cloud deployment on Cloud Run with Terraform.
