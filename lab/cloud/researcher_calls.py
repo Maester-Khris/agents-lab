@@ -1,12 +1,14 @@
 """The researcher's model calls: logged before and after so replay never pays twice and lost attempts are counted."""
 from __future__ import annotations
 
+import asyncio
 import json
 
 from contract import Complete, LaneSpec, Model, lane_node, micro_usd, reserve_micro_usd
 from researcher_common import spill_response, unspill_response
 
 TIMEOUT_SECONDS = 120
+RATE_LIMIT_WAITS = (30, 90)  # seconds; together they outlast a two minute provider cooldown
 
 
 class ModelCallError(Exception):
@@ -111,7 +113,8 @@ async def logged_model_call(spec: LaneSpec, step: int, phase: str, messages: lis
     reserve = reserve_micro_usd(messages, tools, max_output_tokens, **rates)
 
     complete = None
-    for attempt in range(2):
+    waits, retried = iter(RATE_LIMIT_WAITS), False
+    while True:  # ends: the waits run out, and anything else is retried once
         event = spec.store.begin(
             spec.run_id, node, step, "model", request,
             fence=spec.fence, reserve_micro_usd=reserve, admit=spec.admit,
@@ -124,11 +127,16 @@ async def logged_model_call(spec: LaneSpec, step: int, phase: str, messages: lis
             response = await complete(messages, tools, max_output_tokens)
             break
         except Exception as err:
-            if attempt == 0 and _retryable(err):
-                continue
+            wait = None
+            if _status_code(err) == 429:
+                wait = next(waits, None)
+            elif not retried and _retryable(err):
+                retried, wait = True, 0
             label = _error_label(err)
-        # Raised outside the except block, so the provider's text is not even reachable as __context__.
-        raise ModelCallError(label)
+        # Out here, so the provider's text is not even reachable as __context__, of this error or of a cancelled wait.
+        if wait is None:
+            raise ModelCallError(label)
+        await asyncio.sleep(wait)
 
     usage = response.get("usage")
     if _usable_usage(usage):
