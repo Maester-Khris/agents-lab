@@ -124,7 +124,10 @@ def main() -> int:
     found = problems()
     for problem in found:
         print(" ".join(problem.split()), file=sys.stderr)
-    return 1 if found else 0
+    if found:
+        return 1
+    print("sandbox self-check passed")  # a silent success looks like a command that never ran the check
+    return 0
 
 
 if __name__ == "__main__":

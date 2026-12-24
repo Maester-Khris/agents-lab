@@ -74,3 +74,8 @@ def test_the_image_has_a_pinned_base_and_no_root_user():
     assert any(line.startswith("FROM mirror.gcr.io/library/python:3.12-slim@sha256:") for line in lines)
     users = [line.split()[1] for line in lines if line.startswith("USER ")]
     assert users and users[-1] == "lab"
+
+
+def test_the_build_log_goes_where_the_build_identity_may_write():
+    """The build identity may write to Cloud Logging, not to a log bucket (infra/main.tf)."""
+    assert "logging: CLOUD_LOGGING_ONLY" in (ROOT / "lab/cloud/cloudbuild.yaml").read_text(encoding="utf-8")

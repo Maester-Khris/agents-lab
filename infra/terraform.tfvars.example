@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+project_id         = "your-project-id"
+model_key_env_name = "REPLACE_ME" # any variable name in capitals; the value is added to the secret by hand
+
+# What one run may cost, at most.
+max_usd           = 0.5
+max_model_calls   = 50
+token_ceiling     = 400000
+max_output_tokens = 4000
+
+# Set after the image is built, with its digest.
+# image = "us-central1-docker.pkg.dev/your-project-id/lab/run@sha256:..."
+
+# Your own model in place of the default; all four together.
+# model          = "openai/your-model"
+# base_url       = "https://your-gateway.example.com/v1"
+# in_usd_per_1m  = 1.0
+# out_usd_per_1m = 2.0

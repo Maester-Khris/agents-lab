@@ -4,3 +4,5 @@ steps:
     args: [build, -f, lab/cloud/Dockerfile, -t, "${_IMAGE}", .]
 images:
   - "${_IMAGE}"
+options:
+  logging: CLOUD_LOGGING_ONLY # the build identity may write there (infra/main.tf), not to a log bucket
