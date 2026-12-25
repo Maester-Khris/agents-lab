@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 
 from contract import Model
-from director_grade import _cut
 from gate import CapTripped
 from model_calls import Caller, logged_model_call
 from runlog import StaleWriter, StoreUnavailable
@@ -28,6 +27,10 @@ The user message is JSON: the goal, and each lane's name and current instruction
 limit its instructions set, and keep the lanes' work apart.
 Reply with only this JSON, with one entry for each lane and no other: \
 {{"briefs": {{"<lane name>": "<instructions, at most {BRIEF_CHARS} characters>"}}}}"""
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else f"{text[:limit]}\n[cut: {len(text) - limit} more characters]"
 
 
 def _messages(task: dict) -> list[dict]:
@@ -106,7 +109,7 @@ async def _write_briefs(store, run: dict, config, *, fence: int, admit) -> dict:
 
 
 async def lane_briefs(store, run: dict, config, *, fence: int, admit) -> dict[str, str]:
-    """Lane name to the brief that lane launches with."""
+    """Lane name to the brief that lane launches with, which is also what the pick judges it against."""
     briefs = {lane["name"]: lane["brief"] for lane in run["task"]["lanes"]}
     if run["task"].get("director_briefs"):
         briefs |= (await _write_briefs(store, run, config, fence=fence, admit=admit))["briefs"]
