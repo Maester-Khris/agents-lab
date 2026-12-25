@@ -17,6 +17,7 @@ READ_LIMIT = 100_000
 OUTPUT_LIMIT = 20_000
 NAME_LIMIT = 100
 COMMAND_LIMIT = 100_000  # the kernel refuses a single argument of 128 KiB
+SCRATCH = "scratch"  # a new path that starts with this is the lane's own: kept in checkpoints, never in its patch
 # Running Python writes these; they are never part of a change. A pathspec, so the repo's .gitignore cannot undo it.
 _COMPILED = (":(exclude,glob)**/*.pyc", ":(exclude,glob)**/*.pyo", ":(exclude,glob)**/__pycache__/**")
 
@@ -176,7 +177,8 @@ class Workspace:
             return self._diff()[0]
 
     def _diff(self, *, leave_out: bool = False) -> tuple[bytes, bytes, bytes]:
-        """The patch, the files in it, and, with `leave_out`, the changed files the verifier would refuse."""
+        """The patch, the files in it, and, with `leave_out`, the changed files it must not hold: those the
+        verifier would refuse and the lane's own scratch files."""
         self._need_clone()
         self._own_checkout()
         # git would run a nested repo's own config on the host (fsmonitor, filters), so none may exist.
@@ -193,14 +195,18 @@ class Workspace:
         names = (*diff, "--name-only", "-z", self.base, "--")
         at_base = set(self._git("ls-tree", "-r", "--name-only", "-z", self.base).split(b"\0"))
         refused = self._git(*names).split(b"\0") if leave_out else []
-        left_out = b"".join(raw + b"\0" for raw in refused
-                            if raw and verdict.off_limits(self.pack, os.fsdecode(raw), existing=raw in at_base))
+        left_out = b"".join(raw + b"\0" for raw in refused if raw and self._kept_out(raw, raw in at_base))
         if left_out:  # back to BASE in the index only: a model cannot undo a protected change, so it must not block
             listed = self.git_dir / "left-out"
             listed.write_bytes(left_out)
             self._git("--literal-pathspecs", "reset", "-q", self.base, f"--pathspec-from-file={listed}",
                       "--pathspec-file-nul")
         return self._git(*diff, "--binary", self.base, "--"), self._git(*names), left_out
+
+    def _kept_out(self, raw: bytes, existing: bool) -> bool:
+        if not existing and raw.startswith(SCRATCH.encode()):
+            return True
+        return verdict.off_limits(self.pack, os.fsdecode(raw), existing=existing)
 
     def _unlistable(self, err):
         raise WorkspaceError(f"cannot list {self._shown(err.filename)}; fix its permissions")

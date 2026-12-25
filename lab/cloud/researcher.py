@@ -17,6 +17,7 @@ from researcher_calls import ModelCallError, logged_model_call
 from researcher_common import InfraFailure
 from researcher_restore import ResumeFailed, restore_workspace
 from researcher_tools import SubmitInfo, logged_tool_call, open_mcp_tools
+from workspace import SCRATCH
 
 _SYSTEM_PROMPT = (
     "You are an autonomous research engineer working on a coding task in an isolated repository. "
@@ -68,7 +69,9 @@ def _initial_messages(spec: LaneSpec) -> list[dict]:
         f"Goal:\n{spec.goal}\n\n"
         f"Lane brief:\n{spec.lane_brief}\n\n"
         f"Protected paths (do not modify): {protected}\n"
-        f"Dev command: {dev_cmd}\n\n"
+        f"Dev command: {dev_cmd}\n"
+        f"Name your scratch scripts and their output `{SCRATCH}...`: new files whose path starts with `{SCRATCH}` "
+        "are left out of your patch.\n\n"
         f"You have {spec.max_model_calls} model calls in total, including a final report.\n"
         "Say your plan briefly as you start, and call tools from your first reply. "
         "Commands already run at the repository root: use relative paths and do not cd elsewhere. "
