@@ -231,3 +231,89 @@ def test_without_the_flag_the_run_record_is_as_before(tmp_path):
     log = json.loads((work / "run.json").read_text())
     assert "director_briefs" not in log["run"]["task"]
     assert not [e for e in log["events"] if e["node"] == "director-briefs"]
+
+
+def make_picking(tmp_path, *script, **over):
+    """Two lanes that each submit a patch, so the director's pick is asked."""
+    model = FakeModel(list(script))
+    lanes = Lanes(alpha=[{"patch": b"a"}], beta=[{"patch": b"b"}])
+    over = {"director_briefs": True, "director_model": DIRECTOR, "max_model_calls": 30, "max_micro_usd": 10**6,
+            "complete": model, **over}
+    return Run(tmp_path, lanes, **over), model
+
+
+PICK_BETA = '{"lane": "beta", "reason": "smaller"}'
+LARGE = {"alpha": "é" * 1900, "beta": "ü" * 1900}  # too large to stay in the log
+
+
+def shown(call):
+    return [lane["brief"] for lane in json.loads(call["messages"][-1]["content"])["lanes"]]
+
+
+def pick_record(run):
+    (event,) = [e for e in run.store.events("r") if e["node"] == "director-pick"]
+    return event
+
+
+@pytest.mark.parametrize("briefs", [NEW, LARGE])
+def test_the_pick_judges_against_the_briefs_the_lanes_got(tmp_path, briefs):
+    run, model = make_picking(tmp_path, reply(briefs), PICK_BETA)
+    assert (run.step(), run.step()) == ("running", "passed") and run.finals() == [b"b"]
+    assert shown(model.calls[1]) == list(briefs.values()) and len(model.calls) == 2
+
+
+@pytest.mark.parametrize("script,over", [
+    ([PICK_BETA], {"director_briefs": False}),
+    (["no idea", PICK_BETA], {}),  # the briefs call fell back
+    ([PICK_BETA], {"max_model_calls": 21}),  # the briefs call was refused
+])
+def test_the_pick_without_written_briefs_is_asked_byte_for_byte_as_before(tmp_path, script, over):
+    """Byte for byte, because the log holds a hash of the request and a resumed pick must send the same one."""
+    run, model = make_picking(tmp_path, *script, **over)
+    assert (run.step(), run.step()) == ("running", "passed")
+    lanes = [{"name": name, "brief": brief, "summary": "", "dev_check": "not run", "patch": patch}
+             for name, brief, patch in zip(("alpha", "beta"), PACK, ("a", "b"))]
+    assert model.calls[-1]["messages"][-1]["content"] == json.dumps(
+        {"goal": "Make the demo service faster.", "lanes": lanes})
+
+
+@pytest.mark.parametrize("briefs", [NEW, LARGE])
+def test_a_pick_cut_off_is_repeated_with_the_same_request(tmp_path, briefs):
+    run, model = make_picking(tmp_path, reply(briefs), KeyboardInterrupt(), PICK_BETA)
+    run.step()
+    with pytest.raises(KeyboardInterrupt):
+        run.step()
+    assert run.step(run.store.take_over("r")) == "passed" and run.finals() == [b"b"]
+    assert model.calls[1] == model.calls[2] and shown(model.calls[2]) == list(briefs.values())
+    assert (pick_record(run)["attempts"], pick_record(run)["response"]["fallback"]) == (2, False)
+
+
+def test_a_recorded_pick_is_kept_without_reading_the_briefs_again(tmp_path, monkeypatch):
+    run, model = make_picking(tmp_path, reply(LARGE), PICK_BETA)
+    run.step()
+    real = run.store.finish
+
+    def finish(run_id, node, *args, **kwargs):
+        done = real(run_id, node, *args, **kwargs)
+        if node == "director-pick":
+            raise KeyboardInterrupt
+        return done
+
+    monkeypatch.setattr(run.store, "finish", finish)
+    with pytest.raises(KeyboardInterrupt):
+        run.step()
+    monkeypatch.setattr(run.store, "finish", real)
+    (run.config.work_root / "r" / record(run)["response"]["pointer"]).unlink()
+    fence = run.store.take_over("r")
+    resume.check_replay(run.store, "r", resume.harness_hash(), run.config.work_root)  # so the file is not asked for
+    assert run.step(fence) == "passed" and run.finals() == [b"b"] and len(model.calls) == 2
+
+
+def test_a_resume_that_has_still_to_pick_checks_the_spilled_briefs(tmp_path):
+    run, _ = make_picking(tmp_path, reply(LARGE), KeyboardInterrupt())
+    run.step()
+    with pytest.raises(KeyboardInterrupt):
+        run.step()
+    (run.config.work_root / "r" / record(run)["response"]["pointer"]).unlink()
+    with pytest.raises(resume.Refused, match="director-briefs-0"):
+        resume.check_replay(run.store, "r", resume.harness_hash(), run.config.work_root)
