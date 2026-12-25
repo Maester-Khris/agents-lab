@@ -11,7 +11,8 @@ from helpers import git, make_repo
 import brief
 import taskpack
 
-FINAL = {"command": "python hidden/bench.py repo", "metric": "p95_ms", "direction": "down", "min_gain": 0.25}
+FINAL = {"command": "python hidden/bench.py repo", "metric": "p95_ms", "direction": "down", "min_gain": 0.25,
+         "serve": "python app.py --port 8123"}
 
 
 def submission(root, goal_file=False, **override):
