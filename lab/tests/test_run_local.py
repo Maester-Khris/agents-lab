@@ -1,16 +1,22 @@
 """The local entry point, from a submitted pack to a verdict. Only the model is fake."""
 import json
+import os
+import shutil
+import signal
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 
 import pytest
 
+import process_helpers
 import run_local
 from contract import FakeModel
 from helpers import make_repo
-from runlog import FirestoreStore
+from runlog import FirestoreStore, LeaseHeld, MemoryStore, StoreUnavailable
 from test_cloud_end_to_end import SCORE, lane_script
 
 
@@ -44,6 +50,9 @@ def test_a_pack_reaches_a_verdict_and_leaves_its_log(tmp_path, capsys):
     assert log["run"]["status"] == "passed" and log["totals"]["model_calls"] == len(model.calls)
     assert log["run"]["caps"]["max_micro_usd"] == 1_000_000
     assert any(e["node"] == "verifier-final" for e in log["events"])
+    # A new run is held like a resumed one, and given up at the end.
+    assert log["run"]["fence"] == len(log["run"]["owners"]) == 1 and log["run"]["lease"] is None
+    assert {t["fence"] for e in log["events"] for t in e["tries"]} == {1}
 
 
 def test_a_crash_still_leaves_the_log(tmp_path):
@@ -75,8 +84,9 @@ def test_a_stopped_run_still_leaves_the_log(tmp_path, name):
     work = tmp_path / "work"
     done = subprocess.run([sys.executable, "-c", STOPPED, name, *argv(pack(tmp_path / "pack"), work)],
                           cwd=Path(__file__).parent, capture_output=True, timeout=60)
-    assert done.returncode > 0, done.stderr.decode()
-    assert json.loads((work / "run.json").read_text())["events"]
+    assert done.returncode == 128 + getattr(signal, name), done.stderr.decode()
+    log = json.loads((work / "run.json").read_text())
+    assert log["events"] and log["run"]["owners"] and log["run"]["lease"] is None
 
 
 def test_bad_input_is_refused_before_anything_runs(tmp_path, capsys):
@@ -244,3 +254,221 @@ def test_unsafe_or_partial_director_options_are_refused(tmp_path, capsys, option
     model, work = FakeModel([]), tmp_path / "work"
     assert run_local.main(argv(pack(tmp_path / "pack"), work, **options), complete=model) == 2
     assert said in capsys.readouterr().err and not work.exists() and not model.calls
+
+
+# --- resume ---
+
+class Kill(BaseException):
+    pass
+
+
+@pytest.fixture
+def kept(tmp_path, firestore_client, monkeypatch, key):
+    """A Firestore run in this process, stopped at a model reply of the test's choice, and what goes on with it."""
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test")
+    locks, lock_folder = [], run_local.lock_folder
+    # The lock goes with the process, and here one process plays both.
+    monkeypatch.setattr(run_local, "lock_folder", lambda *a, **kw: locks.append(lock_folder(*a, **kw)))
+
+    class Kept:
+        work, run_id, store = tmp_path / "work", f"run-{uuid.uuid4().hex}", FirestoreStore(firestore_client)
+
+        def main(self, args, script):
+            self.model = FakeModel(script)
+            try:
+                return run_local.main(args, complete=self.model)
+            finally:
+                while locks:
+                    os.close(locks.pop())
+
+        def start(self, script):
+            options = {**key, "store": "firestore", "run-id": self.run_id}
+            return self.main(argv(pack(tmp_path / "pack"), self.work, **options), script)
+
+        def stop_after(self, replies):
+            with pytest.raises(BaseException) as err:
+                self.start([*lane_script("50\n")[:replies], Kill()])
+            assert "Kill" in repr(err.value)
+
+        def resume(self, script=()):
+            return self.main(["resume", str(self.work)], script)
+
+        def log(self):
+            return self.store.get(self.run_id), self.store.totals(self.run_id), self.store.events(self.run_id)
+
+    return Kept()
+
+
+@pytest.mark.parametrize("value, code", [("50\n", 0), ("200\n", 1)])
+def test_resume_of_a_final_run_calls_nothing(kept, capsys, value, code):
+    assert kept.start(lane_script(value)) == code
+    before, said = kept.log(), capsys.readouterr().out
+    written = (kept.work / "run.json").read_text()
+    (kept.work / "run.json").unlink()
+    shutil.rmtree(kept.work / "lanes")  # the verdict is in the log: no file is needed for it
+    assert kept.resume() == code and not kept.model.calls
+    assert capsys.readouterr().out == said and kept.log() == before
+    assert (kept.work / "run.json").read_text() == written
+
+
+def test_a_stopped_run_is_resumed_at_once(kept, capsys):
+    """Its lease was released, so nobody waits; what was in flight is named."""
+    kept.stop_after(3)
+    assert kept.store.get(kept.run_id)["lease"] is None
+    assert kept.resume(lane_script("50\n")[3:]) == 0
+    printed = capsys.readouterr().out
+    assert "lane:alpha#1 5" in printed and "waiting" not in printed
+    assert kept.store.get(kept.run_id)["fence"] == 2 and kept.store.totals(kept.run_id)["model_calls"] == 8
+
+
+def test_resume_waits_for_a_dead_owners_lease(kept, capsys):
+    kept.stop_after(3)
+    kept.store.acquire(kept.run_id, "dead", 3)
+    expires_at = kept.store.get(kept.run_id)["lease"]["expires_at"]
+    assert kept.resume(lane_script("50\n")[3:]) == 0
+    assert "waiting" in capsys.readouterr().out
+    assert kept.store.get(kept.run_id)["owners"][-1]["at"] >= expires_at
+
+
+def test_resume_refuses_a_live_owner(tmp_path, firestore_client):
+    """Three real processes: the owner, one in the same folder, one in a copy of it that the lock cannot stop."""
+    store, run_id = FirestoreStore(firestore_client), f"run-{uuid.uuid4().hex}"
+    work, copy = tmp_path / "work", tmp_path / "copy"
+
+    def begin(*args):
+        return process_helpers.start(*args, code=process_helpers.SHORT_LEASE)
+
+    with process_helpers.Provider(tmp_path / "requests.jsonl", hold="alpha-0") as provider:
+        source = process_helpers.make_pack(tmp_path / "pack")
+        owner = begin(*process_helpers.new_run(source, work, provider, run_id))
+        try:
+            process_helpers.wait_for(owner, provider.held.is_set)
+            events, lease = store.events(run_id), store.get(run_id)["lease"]
+            code, printed = process_helpers.ended(begin("resume", work))
+            assert code == 2 and "in use" in printed
+            shutil.copytree(work, copy)
+            code, printed = process_helpers.ended(begin("resume", copy))
+            assert code == 2 and "waiting" in printed and "another process" in printed
+            run = store.get(run_id)
+            assert run["lease"]["expires_at"] > time.time() > lease["expires_at"]  # it outlived its first lease
+            assert run["fence"] == len(run["owners"]) == 1 and store.events(run_id) == events
+            assert len(provider.requests()) == 1 and not (copy / "run.json").exists()
+            provider.release.set()
+            code, printed = process_helpers.ended(owner)
+            assert code == 0, printed
+        finally:
+            owner.kill()
+            owner.communicate()
+
+
+def test_a_refused_resume_changes_nothing(kept, capsys, monkeypatch):
+    kept.stop_after(3)
+    before = kept.log()
+
+    def refused(said):
+        assert kept.resume() == 2 and not kept.model.calls
+        assert said in capsys.readouterr().err and kept.log() == before
+
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        patch.delenv("MY_GATEWAY_KEY")
+        refused("MY_GATEWAY_KEY")
+    checkpoint = kept.work / "lanes" / kept.run_id / "alpha" / "checkpoints" / "step-4.patch"
+    for file in (checkpoint, *(kept.work / "pack" / name for name in (
+            "brief/task.json", "brief/BASE", "brief/repo.bundle", "holdout/task.json", "holdout/BASE"))):
+        away = file.rename(file.with_name("away"))
+        refused(file.name)
+        away.rename(file)
+    noted = kept.work / "run-id.json"
+    text = noted.read_text()
+    noted.write_text(json.dumps({**json.loads(text), "harness": "0" * 64}))
+    refused("code")
+    noted.write_text(json.dumps({**json.loads(text), "run_id": "never-made"}))
+    refused("never-made")
+    noted.write_text(text)
+    assert kept.resume(lane_script("50\n")[3:]) == 0  # and it could go on all the time
+
+
+def test_a_folder_refused_for_its_run_id_does_not_lead_to_that_run(tmp_path, kept):
+    assert kept.start(lane_script("50\n")) == 0
+    kept.work = tmp_path / "other"
+    shutil.rmtree(tmp_path / "pack")
+    assert kept.start([]) == 2
+    assert kept.resume() == 2 and not kept.model.calls
+
+
+def test_the_lease_is_renewed_while_grading_blocks(kept, firestore_client, monkeypatch):
+    monkeypatch.setattr(run_local, "LEASE_SECONDS", 1.5)
+    monkeypatch.setattr(run_local, "RENEW_SECONDS", 0.3)
+    other, ends = FirestoreStore(firestore_client), []
+
+    class Slow(run_local.Verifier):
+        def _grade(self, patch, final):
+            until = time.time() + 5
+            while final and time.time() < until:  # on the main thread: the event loop stands still
+                with pytest.raises(LeaseHeld) as held:
+                    other.acquire(kept.run_id, "other", 60)
+                ends.append(held.value.expires_at)
+                time.sleep(0.05)
+            return super()._grade(patch, final)
+
+    monkeypatch.setattr(run_local, "Verifier", Slow)
+    assert kept.start(lane_script("50\n")) == 0
+    assert len(set(ends)) > 5 and ends[-1] - ends[0] > 1.5
+    assert not [t for t in threading.enumerate() if t.name == "lease"]
+
+
+# --- stopped without a verdict ---
+
+class Down(MemoryStore):
+    """A run log that cannot be reached once `down` is set."""
+    down = False
+
+
+for _name in ("get", "events", "totals", "begin", "finish", "set_status", "renew", "release"):
+    def _call(self, *args, _name=_name, **kwargs):
+        if self.down:
+            raise StoreUnavailable("no route")
+        return getattr(MemoryStore, _name)(self, *args, **kwargs)
+    setattr(Down, _name, _call)
+
+
+@pytest.fixture
+def store(monkeypatch):
+    made = Down()
+    monkeypatch.setattr(run_local, "MemoryStore", lambda: made)
+    return made
+
+
+def test_an_outage_exits_3_though_the_log_cannot_be_written(tmp_path, capsys, store):
+    async def complete(*args):
+        store.down = True
+        return {"content": "plan", "tool_calls": [], "usage": None, "finish_reason": "stop"}
+
+    work = tmp_path / "work"
+    assert run_local.main(argv(pack(tmp_path / "pack"), work), complete=complete) == 3
+    assert f"resume {work}" in capsys.readouterr().err and not (work / "run.json").exists()
+    store.down = False
+    assert store.get("local")["status"] == "running"
+
+
+def test_a_lost_lease_exits_3_and_leaves_the_new_owner_alone(tmp_path, capsys, store):
+    async def complete(*args):
+        store.take_over("local")
+        store.acquire("local", "other", 60)
+        return {"content": "plan", "tool_calls": [], "usage": None, "finish_reason": "stop"}
+
+    assert run_local.main(argv(pack(tmp_path / "pack"), tmp_path / "work"), complete=complete) == 3
+    assert "another process" in capsys.readouterr().err
+    run = store.get("local")
+    assert run["status"] == "running" and run["lease"]["owner"] == "other"
+
+
+def test_an_outage_does_not_hide_why_the_run_stopped(tmp_path, store):
+    async def complete(*args):
+        store.down = True
+        raise SystemExit(143)
+
+    with pytest.raises(BaseException) as err:
+        run_local.main(argv(pack(tmp_path / "pack"), tmp_path / "work"), complete=complete)
+    assert "143" in repr(err.value) and "StoreUnavailable" not in repr(err.value)

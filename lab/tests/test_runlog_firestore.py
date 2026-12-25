@@ -1,6 +1,9 @@
 """What only a shared, transactional run log can get wrong."""
+import subprocess
+import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -76,6 +79,41 @@ def test_two_processes_acquire_and_one_wins(firestore_client, collection):
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(take, range(2)), key=str) == [1, "held"]
     assert len(stores[0].get("r")["owners"]) == 1
+
+
+TAKE = """import sys
+import conftest
+from google.cloud import firestore
+from runlog import FirestoreStore, LeaseHeld
+
+store = FirestoreStore(firestore.Client(project="test"), collection=sys.argv[1])
+store.get("r")
+print("ready", flush=True)
+sys.stdin.readline()
+try:
+    print(store.acquire("r", sys.argv[2], 60))
+except LeaseHeld:
+    print("held")
+"""
+
+
+def test_real_processes_acquire_at_once_and_one_wins(firestore_client, collection):
+    store = FirestoreStore(firestore_client, collection=collection)
+    store.create("r", "demo", CAPS)
+    takers = [subprocess.Popen([sys.executable, "-B", "-c", TAKE, collection, f"owner-{n}"], text=True,
+                               cwd=Path(__file__).parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+              for n in range(4)]
+    try:
+        assert [taker.stdout.readline() for taker in takers] == ["ready\n"] * 4
+        for taker in takers:
+            taker.stdin.write("\n")
+            taker.stdin.flush()
+        assert sorted(taker.communicate(timeout=60)[0] for taker in takers) == ["1\n", "held\n", "held\n", "held\n"]
+    finally:
+        for taker in takers:
+            taker.kill()
+            taker.communicate()
+    assert len(store.get("r")["owners"]) == 1
 
 
 CALLS = {"get": lambda s: s.get("r"), "events": lambda s: s.events("r"), "totals": lambda s: s.totals("r"),
