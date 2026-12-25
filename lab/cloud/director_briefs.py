@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 from contract import Model
@@ -20,6 +21,7 @@ BRIEF_CHARS = 2000  # each brief the model writes
 _TEXT_CHARS = 4000  # the goal is cut to this; a longer pack brief is not rewritten at all
 _REASON_CHARS = 300
 _MONEY_PART = 10  # the call may take at most one part in this many of the run's money
+_TIME_PART = 10  # and the wait for it at most one part in this many of the time left
 
 _PROMPT = f"""You direct researchers who will work separately on one goal, one per lane, each in its own copy of the \
 repository. Write each lane's instructions.
@@ -79,11 +81,12 @@ def _event(store, run_id: str) -> dict | None:
     return next((e for e in store.events(run_id) if e["node"] == BRIEFS), None)
 
 
-async def _write_briefs(store, run: dict, config, *, fence: int, admit) -> dict:
+async def _write_briefs(store, run: dict, config, *, fence: int, admit, clock) -> dict:
     """The record of the call: made and written down the first time, read after that."""
     run_id, task = run["run_id"], run["task"]
     event = _event(store, run_id)
-    if event is not None and event["state"] == "done" and event["kind"] == "tool":  # no call was made
+    done = event is not None and event["state"] == "done"
+    if done and event["kind"] == "tool":  # no call was made
         return event["response"]
     try:
         for lane in task["lanes"]:  # the reply replaces the whole brief, so the director has to be shown all of it
@@ -95,7 +98,10 @@ async def _write_briefs(store, run: dict, config, *, fence: int, admit) -> dict:
         # A call already in the log is read back, from its file if it is large, and not made again.
         call = logged_model_call(caller, 0, "briefs", _messages(task), [],
                                  keep=lambda reply: _read_reply(reply["content"], names))
-        return await asyncio.wait_for(call, BRIEF_SECONDS)
+        left = run["caps"]["deadline"] - clock()
+        # A recorded call is only read back, and past the deadline the gate refuses at once: neither has a wait to limit.
+        wait = None if done or left <= 0 else min(BRIEF_SECONDS, left / _TIME_PART)
+        return await asyncio.wait_for(call, wait)
     except (StaleWriter, StoreUnavailable):
         raise
     except Exception as err:  # whatever it was, the lanes still run
@@ -111,9 +117,9 @@ async def _write_briefs(store, run: dict, config, *, fence: int, admit) -> dict:
         return choice
 
 
-async def lane_briefs(store, run: dict, config, *, fence: int, admit) -> dict[str, str]:
+async def lane_briefs(store, run: dict, config, *, fence: int, admit, clock=time.time) -> dict[str, str]:
     """Lane name to the brief that lane launches with, which is also what the pick judges it against."""
     briefs = {lane["name"]: lane["brief"] for lane in run["task"]["lanes"]}
     if run["task"].get("director_briefs"):
-        briefs |= (await _write_briefs(store, run, config, fence=fence, admit=admit))["briefs"]
+        briefs |= (await _write_briefs(store, run, config, fence=fence, admit=admit, clock=clock))["briefs"]
     return briefs

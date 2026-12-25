@@ -98,7 +98,8 @@ async def run_step(
     name = lane["name"]
     lane_id = f"{name}#1"
     lane_root = config.work_root.resolve() / run_id / name
-    briefs = await lane_briefs(store, run, config, fence=fence, admit=admit)  # recorded before the first launch
+    # Recorded before the first launch.
+    briefs = await lane_briefs(store, run, config, fence=fence, admit=admit, clock=clock)
     try:
         store.begin(
             run_id,
