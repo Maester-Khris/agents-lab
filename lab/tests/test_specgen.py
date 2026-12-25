@@ -60,6 +60,16 @@ def test_the_hidden_final_check_never_reaches_the_agents_documents(tmp_path):
         assert "HIDDEN FINAL CHECK" not in text
 
 
+def test_the_service_the_final_check_starts_never_reaches_the_agents_documents(tmp_path):
+    p = pack(tmp_path, check={"final": {"command": "x", "metric": "p95_ms", "direction": "down",
+                                        "serve": "python app.py --port 8123"}})
+    out = tmp_path / "out"
+    out.mkdir()
+    specgen.render_files(p, TEMPLATES, out)
+    for name in ("SPEC.md", "START.md"):
+        assert "8123" not in (out / name).read_text()
+
+
 def test_direction_up_reads_higher(tmp_path):
     p = pack(tmp_path, check={"final": {"command": "x", "metric": "rps", "direction": "up"}})
     out = tmp_path / "out"
