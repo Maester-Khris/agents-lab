@@ -8,6 +8,7 @@ metrics reported by the agent.
 from __future__ import annotations
 
 import argparse
+import contextlib
 from dataclasses import dataclass
 import errno
 import json
@@ -15,6 +16,7 @@ import math
 import os
 import posixpath
 from pathlib import Path
+import secrets
 import shlex
 import shutil
 import signal
@@ -43,6 +45,8 @@ OUTPUT_TAIL = 1_000_000
 # Candidate code chooses what a verdict quotes, and the verdict is stored: keep it small.
 REASON_LIMIT, CHANGED_LIMIT, PATH_LIMIT = 4_000, 100, 500
 FILE_LIMIT = 256 * 1024 * 1024
+# Folders above a file of a repo to be graded. Copying a tree recurses, and dies well short of what a patch can write.
+DEPTH_LIMIT = 100
 # Where the sandbox's Python may be, first match wins: the python:slim image keeps it in /usr/local/bin.
 PYTHON_PATHS = ("/usr/bin/python3", "/usr/local/bin/python3")
 # By machine: seccomp's name for its own calls, and the numbers of add_key, request_key and keyctl.
@@ -135,8 +139,9 @@ def _write_verdict_file(folder: Path, payload: dict) -> None:
             os.unlink("verdict.json", dir_fd=folder_fd)
         except FileNotFoundError:
             pass
-        except IsADirectoryError:
-            shutil.rmtree(folder / "verdict.json")
+        except IsADirectoryError:  # moved aside, not deleted: nothing inside it can get in the way
+            os.rename("verdict.json", f"verdict.json.{secrets.token_hex(8)}", src_dir_fd=folder_fd,
+                      dst_dir_fd=folder_fd)
         fd = os.open(
             "verdict.json",
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -150,6 +155,23 @@ def _write_verdict_file(folder: Path, payload: dict) -> None:
             os.close(fd)
     finally:
         os.close(folder_fd)
+
+
+def _remove_tree(path: Path) -> None:
+    """Delete a tree that a patch or candidate code may have shaped. shutil.rmtree recurses, so a deep one kills it,
+    `ignore_errors` or not; chmod and rm do not. What cannot be deleted is left: cleaning up never decides a verdict."""
+    for command in (["chmod", "-R", "u+rwX"], ["rm", "-rf"]):
+        subprocess.run([*command, "--", str(path)], capture_output=True)
+
+
+@contextlib.contextmanager
+def _scratch(label: str):
+    """A temporary folder for grading. Not TemporaryDirectory, which cleans up with shutil.rmtree."""
+    path = Path(tempfile.mkdtemp(prefix=f"verdict-{label}-"))
+    try:
+        yield path
+    finally:
+        _remove_tree(path)
 
 
 def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
@@ -433,7 +455,7 @@ def _run_final_once(
             rc, stdout, stderr, timed_out = run.code, run.stdout, run.stderr, run.timed_out
             service_exit = run.service_exit
     finally:
-        shutil.rmtree(copy_dir, ignore_errors=True)
+        _remove_tree(copy_dir)
 
     if timed_out:
         return None, f"final check timed out after {timeout}s"
@@ -460,10 +482,20 @@ def _prepare_baseline(bundle: Path, base_sha: str, dest: Path) -> str | None:
     return None
 
 
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def _files(repo: Path) -> dict[str, tuple[int, bytes]]:
-    """Every file and symlink outside .git, by path: its mode and its bytes or link target."""
+    """Every file and symlink outside .git, by path: its mode and its bytes or link target.
+
+    A tree nested past DEPTH_LIMIT, or holding a path too long to open, is an OSError with ENAMETOOLONG: a folder left
+    out of the list would be a change nobody checked.
+    """
     found: dict[str, tuple[int, bytes]] = {}
-    for folder, dirs, names in os.walk(repo):
+    for folder, dirs, names in os.walk(repo, onerror=_raise):
+        if folder.count(os.sep) - str(repo).count(os.sep) > DEPTH_LIMIT:
+            raise OSError(errno.ENAMETOOLONG, f"more than {DEPTH_LIMIT} folders deep", folder)
         if Path(folder) == repo and ".git" in dirs:
             dirs.remove(".git")
         for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
@@ -547,8 +579,7 @@ def grade(
 ) -> dict:
     """Grade one patch against BASE. With final=False, stop after the dev check: the hidden check does not run."""
     min_gain = pack.check_final.min_gain
-    with tempfile.TemporaryDirectory(prefix=f"verdict-{label}-") as tmp:
-        tmp_path = Path(tmp)
+    with _scratch(label) as tmp_path:
         base_repo = tmp_path / "base"
         prep_err = _prepare_baseline(bundle, base_sha, base_repo)
         if prep_err is not None:
@@ -565,7 +596,16 @@ def grade(
             return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain)
 
         # Compared on disk, not through git: a patch's own .gitignore or .gitattributes must not decide what changed.
-        before, after = _files(base_repo), _files(cand_repo)
+        trees = []
+        for repo, what, outcome in ((base_repo, "BASE", "error"), (cand_repo, "final.patch", "fail")):
+            try:
+                trees.append(_files(repo))
+            except OSError as err:
+                if err.errno != errno.ENAMETOOLONG:
+                    raise
+                return _make_verdict(outcome, f"{what} nests folders too deeply or makes paths too long to check",
+                                     min_gain)
+        before, after = trees
         changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
         protected_hits = [p for p in changed if pack.is_repo_protected(p)]
@@ -595,7 +635,7 @@ def grade(
             except SandboxUnavailableError as err:
                 return _make_verdict("error", str(err), min_gain, changed=changed)
             finally:
-                shutil.rmtree(dev_copy, ignore_errors=True)
+                _remove_tree(dev_copy)
 
             if timed_out:
                 return _make_verdict(
