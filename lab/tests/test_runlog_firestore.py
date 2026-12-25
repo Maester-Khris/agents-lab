@@ -124,3 +124,20 @@ def test_endless_contention_is_an_outage_and_a_refused_write_is_not(firestore_cl
                 store.set_status("r", "running")
     with pytest.raises(ValueError):  # the caller's own mistake inside the transaction stays what it is
         store.begin("r", "n", 0, "model", {}, admit=gate())
+
+
+@pytest.mark.parametrize("kind", ["socket", "token refresh"])
+def test_a_dropped_network_is_an_outage_too(firestore_client, collection, monkeypatch, kind):
+    from google.auth.exceptions import TransportError
+
+    dropped = {"socket": ConnectionError, "token refresh": TransportError}[kind]
+    store = FirestoreStore(firestore_client, collection=collection)
+    store.create("r", "demo", CAPS)
+
+    def down(*args, **kwargs):
+        raise dropped("no route")
+
+    monkeypatch.setattr(firestore_client._firestore_api, "commit", down)
+    with pytest.raises(StoreUnavailable):
+        store.set_status("r", "running")
+
