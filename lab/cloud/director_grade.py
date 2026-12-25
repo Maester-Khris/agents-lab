@@ -4,6 +4,7 @@ With two or more patches the director's model picks. The fixed rule of `select_p
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +16,7 @@ from runlog import FINAL, Conflict, MemoryStore, StaleWriter
 from verifier import DEV, VerifierError
 
 PICK = "director-pick"
+PICK_SECONDS = 120  # the job outlives the run's deadline by 5 minutes, and the hidden check needs the rest
 PATCH_CHARS = 60_000  # all patches together
 _TEXT_CHARS = 4000  # the goal, each brief, each summary
 _REASON_CHARS = 300
@@ -124,18 +126,22 @@ async def _pick_patch(store, run: dict, config, *, fence: int, admit) -> dict | 
         try:
             model = Model(**run["task"]["director_model"])
             caller = Caller(run_id, PICK, fence, Path(config.work_root) / run_id, model, store, admit, config.complete)
-            choice = await logged_model_call(caller, 0, "pick", _pick_messages(run["task"], offered, events), [],
-                                             keep=lambda reply: _read_reply(reply["content"], offered))
+            call = logged_model_call(caller, 0, "pick", _pick_messages(run["task"], offered, events), [],
+                                     keep=lambda reply: _read_reply(reply["content"], offered))
+            choice = await asyncio.wait_for(call, PICK_SECONDS)
         except StaleWriter:
             raise
         except Exception as err:  # whatever it was, the run still gets its grade
             event = _pick_event(store, run_id)
-            if event is None and isinstance(err, CapTripped):
+            if event is not None and event["state"] == "done":  # written, and only the store's answer was lost
+                choice = event["response"]
+            elif event is None and isinstance(err, CapTripped):
                 return offered[0]  # refused before any call: nothing to record
-            if event is None:
-                event = store.begin(run_id, PICK, 0, "model", {"phase": "pick", "called": False}, fence=fence)
-            choice = _fallback(offered, err)
-            store.finish(run_id, PICK, 0, choice, cost_micro_usd=event["attempt_micro_usd"], fence=fence)
+            else:
+                if event is None:
+                    event = store.begin(run_id, PICK, 0, "model", {"phase": "pick", "called": False}, fence=fence)
+                choice = _fallback(offered, err)
+                store.finish(run_id, PICK, 0, choice, cost_micro_usd=event["attempt_micro_usd"], fence=fence)
     return next(r for r in offered if r["lane_id"] == choice["lane_id"])
 
 
