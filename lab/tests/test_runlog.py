@@ -2,7 +2,7 @@
 import pytest
 
 import runlog
-from runlog import Conflict, StaleWriter
+from runlog import Conflict, LeaseHeld, StaleWriter
 
 
 @pytest.fixture
@@ -121,6 +121,90 @@ def test_a_stale_writer_is_rejected(store):
     assert store.events("r1")[0]["response"] == "new owner"
 
 
+@pytest.fixture
+def leased(make_store):
+    """A run held by owner a until 1060, and the clock."""
+    now = [1000]
+    s = make_store(clock=lambda: now[0])
+    s.create("r1", "demo", {})
+    assert s.get("r1")["lease"] is None and s.get("r1")["owners"] == []
+    assert s.acquire("r1", "a", 60) == 1
+    return s, now
+
+
+def test_a_live_lease_refuses_another_owner(leased):
+    store, now = leased
+    before = store.get("r1")
+    assert before["lease"] == {"owner": "a", "expires_at": 1060}
+    now[0] = 1059
+    with pytest.raises(LeaseHeld) as held:
+        store.acquire("r1", "b", 60)
+    assert held.value.expires_at == 1060 and store.get("r1") == before
+
+
+def test_an_expired_lease_is_taken_with_a_higher_fence(leased):
+    store, now = leased
+    store.begin("r1", "plan", 0, "model", {}, fence=1)
+    now[0] = 1060
+    assert store.acquire("r1", "b", 60) == 2
+    before = store.get("r1"), store.events("r1")
+    assert before[0]["owners"] == [{"fence": 1, "owner": "a", "at": 1000}, {"fence": 2, "owner": "b", "at": 1060}]
+    for late in (lambda: store.renew("r1", "a", 1, 60), lambda: store.begin("r1", "plan", 0, "model", {}, fence=1),
+                 lambda: store.finish("r1", "plan", 0, "x", fence=1), lambda: store.set_status("r1", "failed", fence=1)):
+        with pytest.raises(StaleWriter):
+            late()
+    store.release("r1", "a", 1)
+    assert (store.get("r1"), store.events("r1")) == before
+
+
+def test_acquiring_twice_keeps_the_fence(leased):
+    store, now = leased
+    for now[0] in (1010, 2000):  # the second long after it expired, with no other owner in between
+        assert store.acquire("r1", "a", 60) == 1
+        assert store.get("r1")["lease"]["expires_at"] == now[0] + 60
+    assert len(store.get("r1")["owners"]) == 1
+
+
+def test_a_lease_is_renewed_until_it_is_released(leased):
+    store, now = leased
+    now[0] = 1100  # expired, and nobody took it
+    store.renew("r1", "a", 1, 60)
+    with pytest.raises(LeaseHeld):
+        store.acquire("r1", "b", 60)
+    store.release("r1", "a", 1)
+    with pytest.raises(StaleWriter):  # a late renewal must not bring it back
+        store.renew("r1", "a", 1, 60)
+    assert store.get("r1")["lease"] is None
+    assert store.acquire("r1", "b", 60) == 2
+
+
+def test_taking_over_ends_the_lease(leased):
+    store, _ = leased
+    assert store.take_over("r1") == 2
+    assert store.acquire("r1", "a", 60) == 3  # never handed the fence of whoever took over
+
+
+def test_a_stale_owner_is_not_served_a_replay(store):
+    store.begin("r1", "plan", 0, "model", {"a": 1})
+    done = store.finish("r1", "plan", 0, "answer")
+    fence = store.take_over("r1")
+    for request in ({"a": 1}, {"a": 2}):  # stale before it is a replay, and before it is a conflict
+        with pytest.raises(StaleWriter):
+            store.begin("r1", "plan", 0, "model", request)
+    assert store.begin("r1", "plan", 0, "model", {"a": 1}, fence=fence) == done
+
+
+def test_each_try_names_its_owner(leased):
+    store, now = leased
+    store.begin("r1", "plan", 0, "model", {}, fence=1, reserve_micro_usd=500)
+    now[0] = 1060
+    fence = store.acquire("r1", "b", 60)
+    store.begin("r1", "plan", 0, "model", {}, fence=fence, reserve_micro_usd=300)
+    store.finish("r1", "plan", 0, "x", fence=fence)
+    assert store.events("r1")[0]["tries"] == [{"fence": 1, "at": 1000, "reserved_micro_usd": 500},
+                                              {"fence": 2, "at": 1060, "reserved_micro_usd": 300}]
+
+
 def test_values_are_json_copies(store):
     request, response = {"l": [1]}, {"l": (2,)}
     store.begin("r1", "plan", 0, "model", request)
@@ -173,7 +257,7 @@ def test_any_run_id_names_its_own_run(store, run_id):
     assert len(store.events(run_id)) == 1 and store.events("r1") == []
     run = store.get(run_id)
     assert run["run_id"] == run_id
-    assert set(run) == {"run_id", "task", "caps", "status", "fence", "created_at"}
+    assert set(run) == {"run_id", "task", "caps", "status", "fence", "created_at", "lease", "owners"}
 
 
 def test_awkward_keys_and_deep_values_survive(store):
@@ -197,7 +281,8 @@ def test_events_keep_the_order_they_began_in(store):
 @pytest.mark.parametrize("call", [
     lambda s: s.get("nope"), lambda s: s.events("nope"), lambda s: s.totals("nope"), lambda s: s.take_over("nope"),
     lambda s: s.set_status("nope", "running"), lambda s: s.begin("nope", "plan", 0, "model", {}),
-    lambda s: s.finish("nope", "plan", 0, "x"),
+    lambda s: s.finish("nope", "plan", 0, "x"), lambda s: s.acquire("nope", "a", 60),
+    lambda s: s.renew("nope", "a", 1, 60), lambda s: s.release("nope", "a", 1),
 ])
 def test_an_unknown_run_is_refused(store, call):
     with pytest.raises(KeyError):

@@ -384,6 +384,8 @@ def _make_result(
 
 
 def _map_exception(spec: LaneSpec, err: Exception, conflict_step: int) -> LaneResult:
+    if isinstance(err, runlog.StoreUnavailable):  # no result: the lane is resumed like after a kill
+        raise err
     if isinstance(err, gate.CapTripped):
         return _make_result(spec, outcome="out_of_budget", cap=err.cap)
     if isinstance(err, runlog.StaleWriter):

@@ -20,7 +20,7 @@ The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the
 - `lab/job/wrapper/` task pack loader, hook, preflight, report gate, spec generator
 - `lab/job/pod/` rules and tools inside the pod
 - `lab/job/k8s/` cluster manifests, namespaced from the pack
-- `lab/cloud/` the director and the researchers, run in one process with `run_local.py` (needs `requirements.txt`): run record and event log (in memory or Firestore), caps and admission gate, MCP server for the researcher's tools, researcher, verifier (capped dev check, pass or fail final verdict), and the container image and sandbox self-check of the Cloud Run job
+- `lab/cloud/` the director and the researchers, run in one process with `run_local.py` (needs `requirements.txt`): run record and event log (in memory or Firestore), caps and admission gate, MCP server for the researcher's tools, researcher, verifier (capped dev check, pass or fail final verdict), resume of a killed run, and the container image and sandbox self-check of the Cloud Run job
 - `infra/` Terraform for the Cloud Run job, its identity, the run records and the model key's secret
 - `frontend/` a static site that shows one recorded run
 - `lab/tests/` test suite
@@ -45,6 +45,12 @@ To deploy it, see `infra/terraform.tfvars.example`. Executing the job starts a p
 
 A passing verdict proves only what the checks test. An earlier run passed while dropping the durability flush, so the example's tests now require a flush before each reply and counts kept across a restart.
 
-A killed run cannot be resumed, even with its log in Firestore: the lanes' files live on the machine that ran them. Only the example pack has been run.
+A run that keeps its log in Firestore (`--store firestore`) and is killed can go on, on the same machine:
 
-PLANNED: running the candidate's code apart from the hidden check, in a sandbox with its own image and no identity; resuming a killed run; tracing; a budget halt; CI.
+    python3 lab/cloud/run_local.py resume WORK_DIR
+
+It needs the folder the run was started in, the same code and the same pack, and refuses otherwise. A finished call is not repeated. The one call in flight at the kill runs again and counts again against the caps, so a model provider may charge for it twice. This has been tested by killing the real program at four points, with a stand-in model provider and the Firestore emulator, not with real Firestore or a real model.
+
+A run logged in memory ends with its process, and a Cloud Run job cannot be resumed: the lanes' files go with the job. Only the example pack has been run.
+
+PLANNED: running the candidate's code apart from the hidden check, in a sandbox with its own image and no identity; resuming a Cloud Run job; tracing; a budget halt; CI.

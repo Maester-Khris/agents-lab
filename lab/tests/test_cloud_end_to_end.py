@@ -11,7 +11,7 @@ from director_adk import Director
 from director_start import DirectorConfig
 from helpers import make_repo
 from researcher import run_lane
-from runlog import MemoryStore
+from runlog import MemoryStore, StoreUnavailable
 from verifier import Verifier
 
 SCORE = """import json, pathlib
@@ -115,3 +115,36 @@ def test_a_run_killed_mid_lane_is_resumed_without_paying_twice(tmp_path):
     assert [e["attempts"] for e in world.events("lane:alpha#1")] == [1] * len(world.events("lane:alpha#1"))
     assert [e["attempts"] for e in world.events("lane:beta#1")].count(2) == 1
     assert world.store.totals("r")["launches"] == 3
+
+
+@pytest.mark.parametrize("written", [False, True])  # the outage came before the write, or only the answer was lost
+@pytest.mark.parametrize("call", ["begin", "finish"])
+@pytest.mark.parametrize("node", ["lane:alpha#1", "verifier-dev", "director-pick", "verifier-final"])
+def test_a_store_outage_leaves_the_run_resumable(tmp_path, node, call, written):
+    script = lane_script("99\n") + lane_script("50\n") + ['{"lane": "beta", "reason": ""}']
+    world = World(tmp_path, script)
+    real, down = getattr(world.store, call), []
+
+    def fail_once(run_id, at, *args, **kwargs):
+        if at != node or down:
+            return real(run_id, at, *args, **kwargs)
+        down.append(at)
+        if written:
+            real(run_id, at, *args, **kwargs)
+        raise StoreUnavailable("no route")
+
+    setattr(world.store, call, fail_once)
+    status = "running"
+    with pytest.raises(StoreUnavailable):
+        while status == "running":
+            status = world.tick()
+    assert world.store.get("r")["status"] == "running"
+    launch = world.events("director")[-1]
+    assert launch["state"] == ("started" if node in ("lane:alpha#1", "verifier-dev") else "done")
+
+    replies = sum(e["kind"] == "model" and e["state"] == "done" for e in world.store.events("r"))
+    world.model.script = script[replies:]
+    while status == "running":
+        status = world.tick()
+    assert status == "passed" and world.events("director-pick")[0]["response"]["fallback"] is False
+    world.check_lanes()

@@ -127,3 +127,29 @@ say how often it passes.
 - The graded patch was the request-path researcher's only because that lane is listed first. The other patch was never
   graded, and only its hash is kept.
 
+## Resume on one machine, 2026-12-25
+
+A killed run can go on from its log, on the machine and in the folder it started in. Not on Cloud Run yet.
+
+### Decisions
+- One machine first. A lane's files stay on the local disk, and each finished tool call that can change them keeps a
+  checkpoint.
+  Resuming in a new Cloud Run job needs those files stored outside the job; that is decided later.
+- Only one process may work on a run. It holds a lease of 60 seconds, renewed every 15, and every write to the log
+  carries a fence number, so a process that lost the run cannot write to it.
+- Resume refuses before it writes anything: no record of the run, another process holding it, changed code, a changed
+  pack, or a lane's files that do not match the log.
+- A finished call is read back from the log. The call in flight at the kill runs again, its earlier reserve stays
+  counted as spent, and it uses up one more call of the cap.
+- Time spent dead counts against the run's deadline.
+
+### Tested
+- The real program is killed during a model call, during a command, during the director's pick and during the final
+  check, then resumed. The model provider is a stand-in and the log is the Firestore emulator. These tests skip on a
+  machine without the emulator.
+- Not tested: real Firestore, a real model, a power cut, other kill points.
+
+### Known rough edge
+- With the store unreachable, `resume` can take several minutes to give up, and prints nothing meanwhile.
+- If the call in flight had already changed files, the lane's checkout is rebuilt from the last checkpoint. Files the
+  repository's ignore rules cover are not in it.
