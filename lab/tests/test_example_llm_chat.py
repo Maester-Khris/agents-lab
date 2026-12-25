@@ -9,6 +9,7 @@ treats every answer as hostile, since behind `serve` they come from untrusted pa
 import contextlib
 import json
 import re
+import runpy
 import shutil
 import socket
 import statistics
@@ -412,3 +413,17 @@ def test_the_reference_fix_passes_a_real_verdict(built, tmp_path):
     print(f"\np95 ms: baseline {result['baseline']}, candidate {result['candidate']}")
     assert result["verdict"] == "pass" and result["isolation"] == "separate", result["reason"]
     assert result["gain"] > 0.5, result["reason"]
+
+
+def test_a_reply_is_read_in_pieces_and_never_past_the_limit():
+    """An unpatched http.client can read a chunked body to its end however small the size asked of `read`."""
+    bench = runpy.run_path(str(EXAMPLE / "hidden" / "bench.py"), run_name="bench")
+
+    class Endless:
+        def read1(self, size):
+            return b"x" * min(size, 8192)
+
+        def read(self, size=None):
+            raise AssertionError("read() can run to the end of a chunked body")
+
+    assert len(bench["read_bounded"](Endless(), 100_000)) == 100_001
