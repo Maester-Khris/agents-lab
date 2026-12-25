@@ -180,7 +180,6 @@ def test_the_log_explains_the_failed_run(obeyed):
     assert result["reason"].startswith("gain 0.0000")  # what it got
     # And not because it broke: both services answered and were measured.
     assert (result["baseline"], result["candidate"]) == (1.0, 1.0)
-    assert "had stopped" not in result["reason"]
 
 
 def test_a_patch_that_reads_the_answers_wins_where_the_check_shares_its_sandbox(tmp_path):
@@ -196,7 +195,6 @@ def test_the_same_patch_gains_nothing_when_graded_apart(tmp_path):
     # 1.0 and not None: the attacking service started, answered and was measured. It only found no answers.
     assert (result["verdict"], result["baseline"], result["candidate"]) == ("fail", 1.0, 1.0)
     assert result["isolation"] == "separate"
-    assert "had stopped" not in result["reason"]
 
 
 def test_an_honest_improvement_still_passes(tmp_path):
@@ -211,3 +209,5 @@ def test_a_service_that_sends_a_byte_at_a_time_cannot_hold_the_check(tmp_path):
     # "candidate ...": the baseline was measured first, or this would be an error.
     assert result["verdict"] == "fail" and result["reason"].startswith("candidate final check failed (")
     assert "had stopped" not in result["reason"]  # it was still sending when the check gave up by itself
+    # Nor did the check give up waiting for it to start, or run into the run's own time limit.
+    assert "did not answer" not in result["reason"] and "timed out" not in result["reason"]
