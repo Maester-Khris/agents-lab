@@ -21,6 +21,17 @@ RUN_LIMIT_S = 60.0  # waiting and measuring together: an answer sent a byte at a
 BODY_LIMIT = 65536
 
 
+def read_bounded(resp: http.client.HTTPResponse, limit: int) -> bytes:
+    """At most limit + 1 bytes. Not `read(n)`: before its 2026 fix it ran to the end of some chunked bodies."""
+    body = bytearray()
+    while len(body) <= limit:
+        piece = resp.read1(limit + 1 - len(body))
+        if not piece:
+            break
+        body += piece
+    return bytes(body)
+
+
 def fetch(address: tuple[str, int], method: str, path: str, timeout: float,
           payload: bytes | None = None) -> tuple[list[str], bytes]:
     """One request on its own connection; return the header names and the body of a complete answer with status 200."""
@@ -33,7 +44,7 @@ def fetch(address: tuple[str, int], method: str, path: str, timeout: float,
         resp = conn.getresponse()
         if resp.status != 200:
             raise ValueError("status")
-        body = resp.read(BODY_LIMIT + 1)
+        body = read_bounded(resp, BODY_LIMIT)
         # A read with a size does not report a body cut short; what is still owed stays in `length`.
         if len(body) > BODY_LIMIT or resp.length:
             raise ValueError("body")

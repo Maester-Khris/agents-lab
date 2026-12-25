@@ -32,5 +32,8 @@ and run the benchmark in another (run from this directory):
 python hidden/bench.py http://127.0.0.1:8000
 ```
 
+Restart the service, with a new data folder, before each benchmark run: its turn counts carry on, and a second
+run against the same service reports every reply as wrong. Port 8000 must be free.
+
 The benchmark does not run the unit tests: the dev check above does. In a verdict, the service and the benchmark
 run in separate sandboxes.
