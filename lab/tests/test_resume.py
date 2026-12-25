@@ -175,3 +175,18 @@ def test_a_run_killed_before_its_first_lane_has_nothing_to_check(tmp_path):
     world = World(tmp_path, [])
     world.lanes = tmp_path / "work"
     check(world)
+
+
+def test_a_missing_or_edited_pack_file_is_refused(tmp_path):
+    """The hidden check is read only at the very end: unnoticed there, it would end the run in `error` for good."""
+    hidden = tmp_path / "pack" / "holdout" / "hidden"
+    hidden.mkdir(parents=True)
+    (hidden / "score.py").write_text("print(1)\n")
+    resume.write_run_id(tmp_path, "r")
+    (hidden / "__pycache__").mkdir()
+    (hidden / "__pycache__" / "score.pyc").write_bytes(b"compiled")
+    resume.check_pack(tmp_path)  # compiled files are no change
+    for damage in (lambda: (hidden / "score.py").write_text("print(2)\n"), (hidden / "score.py").unlink):
+        damage()
+        with pytest.raises(Refused, match="pack"):
+            resume.check_pack(tmp_path)

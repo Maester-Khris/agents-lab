@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import uuid
 from pathlib import Path
 
@@ -472,3 +473,42 @@ def test_an_outage_does_not_hide_why_the_run_stopped(tmp_path, store):
     with pytest.raises(BaseException) as err:
         run_local.main(argv(pack(tmp_path / "pack"), tmp_path / "work"), complete=complete)
     assert "143" in repr(err.value) and "StoreUnavailable" not in repr(err.value)
+
+
+def test_a_changed_pack_stops_a_resume_before_it_takes_the_run(kept, capsys):
+    kept.stop_after(3)
+    before = kept.log()
+    holdout = kept.work / "pack" / "holdout"
+    script = next(p for p in holdout.rglob("*") if p.is_file() and p.name not in ("task.json", "BASE"))
+    text = script.read_bytes()
+    script.write_bytes(text + b"\n")
+    capsys.readouterr()
+    assert kept.resume() == 2 and not kept.model.calls
+    assert "pack" in capsys.readouterr().err and kept.log() == before
+    script.write_bytes(text)
+    assert kept.resume(lane_script("50\n")[3:]) == 0
+
+
+def test_a_wait_that_ends_a_moment_early_still_takes_over(kept, monkeypatch):
+    """Sleeping and the lease's end are timed by different clocks."""
+    kept.stop_after(3)
+    kept.store.acquire(kept.run_id, "dead", 3)
+    early = types.SimpleNamespace(time=time.time, sleep=lambda seconds: time.sleep(max(seconds - 0.2, 0)))
+    monkeypatch.setattr(run_local, "time", early)
+    assert kept.resume(lane_script("50\n")[3:]) == 0
+
+
+def test_an_unexpected_error_does_not_end_the_renewing(monkeypatch, capsys):
+    monkeypatch.setattr(run_local, "RENEW_SECONDS", 0.01)
+    stop, calls = threading.Event(), []
+
+    class Store:
+        def renew(self, *args):
+            calls.append(args)
+            if len(calls) == 1:
+                raise PermissionError("secret words")
+            stop.set()
+
+    run_local._renew(run_local.Held(Store(), "r", None, None, "owner", 1), stop)
+    said = capsys.readouterr().err
+    assert len(calls) == 2 and "PermissionError" in said and "secret words" not in said
