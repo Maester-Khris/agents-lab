@@ -380,3 +380,23 @@ def test_a_recorded_call_is_read_back_after_the_deadline(tmp_path):
     run.step()
     now[0] = 10**9
     assert run.step() == "out_of_budget" and len(run.lanes.specs) == 1  # no more lanes, and the run is still graded
+
+
+def test_a_pack_brief_too_long_to_show_whole_is_not_rewritten(tmp_path, monkeypatch):
+    """The reply replaces the whole brief, so what the director never saw would be lost, a limit at its end included."""
+    long = "Look around. " * 400 + "NEVER change the public API."
+    model = FakeModel([reply()])
+    run = make(tmp_path, model)
+    monkeypatch.setitem(run.store._runs["r"]["run"]["task"]["lanes"][1], "brief", long)
+    assert both(run) == [PACK[0], long] and not model.calls
+    made = record(run)["response"]
+    assert made["fallback"] and "beta" in made["reason"] and "4000" in made["reason"]
+    assert run.store.totals("r")["model_calls"] == 0
+
+
+def test_a_pack_brief_at_the_limit_is_shown_whole_and_rewritten(tmp_path, monkeypatch):
+    model = FakeModel([reply()])
+    run = make(tmp_path, model)
+    monkeypatch.setitem(run.store._runs["r"]["run"]["task"]["lanes"][1], "brief", "x" * 4000)
+    assert both(run) == list(NEW.values())
+    assert json.loads(model.calls[0]["messages"][-1]["content"])["lanes"][1]["brief"] == "x" * 4000
