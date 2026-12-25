@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import signal
 import socket
+import struct
 import subprocess
 import sys
 
@@ -49,6 +50,8 @@ def test_no_sandbox_is_reported(listener):
     assert "planted environment variable" in text
     assert "harness file" in text
     assert listener in text
+    assert "the sandbox can reach the kernel's keyrings" in text
+    assert "the sandbox can open /proc/keys" in text
 
 
 def test_a_sandbox_that_cannot_start_is_reported():
@@ -119,6 +122,7 @@ os.execv("/usr/bin/bwrap", ["bwrap", *args])
      ["--unshare-user", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/proc", "/proc"],
      "process namespace"),
     ([], ["--bind", "/usr", "/usr"], "/usr is writable"),
+    ([["--ro-bind", "/dev/null", "/proc/keys"]], [], "the sandbox can open /proc/keys"),
 ])
 def test_a_weakened_sandbox_is_reported(tmp_path, monkeypatch, drop, add, expected):
     wrapper = tmp_path / "bwrap"
@@ -325,6 +329,15 @@ def test_a_cell_on_the_host_network_is_reported(monkeypatch, listener):
     text = "\n".join(selfcheck.cell_problems())
     assert f"the service can reach {listener}" in text
     assert "the service shares the harness's network namespace" in text
+
+
+ALLOW_EVERY_CALL = struct.pack("=HBBI", 0x06, 0, 0, 0x7FFF0000)  # a seccomp program of one instruction
+
+
+def test_a_sandbox_that_reaches_the_keyrings_is_reported(monkeypatch):
+    monkeypatch.setattr(verdict, "_keyring_filter", lambda: ALLOW_EVERY_CALL, raising=False)
+    assert selfcheck.problems() == ["the sandbox can reach the kernel's keyrings"]
+    assert selfcheck.cell_problems() == ["the service can reach the kernel's keyrings"]
 
 
 def spoil_supervisor(tmp_path, monkeypatch, old, new):
