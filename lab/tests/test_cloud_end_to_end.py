@@ -19,6 +19,9 @@ print(json.dumps({"ok": True, "score": float(pathlib.Path("repo/value.txt").read
 """
 
 
+MODEL = Model("openai/m", "http://127.0.0.1:1/v1", 500, 1_000_000, 2_000_000)
+
+
 def write(value):
     return {"name": "write", "args": {"path": "value.txt", "text": value}}
 
@@ -46,8 +49,7 @@ class World:
         out = tmp_path / "out"
         brief.split(pack, out)
         self.store, self.model = MemoryStore(), FakeModel(script)
-        config = DirectorConfig(10**6, 40, Model("openai/m", "http://127.0.0.1:1/v1", 500, 1_000_000, 2_000_000),
-                                50_000, out / "brief", tmp_path / "work", complete=self.model)
+        config = DirectorConfig(10**6, 40, MODEL, MODEL, 50_000, out / "brief", tmp_path / "work", complete=self.model)
         self.director = Director(
             self.store, config, run_lane=run_lane,
             verifier_factory=lambda run_id, **kw: Verifier(out / "holdout", out / "brief" / "repo.bundle",
@@ -68,16 +70,19 @@ class World:
             assert result.summary.startswith("dev_check: passed"), result.summary
 
 
-@pytest.mark.parametrize("values,status", [(("50\n", "99\n"), "passed"), (("99\n", "50\n"), "failed")])
-def test_a_run_from_start_to_verdict(tmp_path, values, status):
-    world = World(tmp_path, lane_script(values[0]) + lane_script(values[1]))
+@pytest.mark.parametrize("pick,by", [('{"lane": "beta", "reason": "bigger step"}', "model"), ("no idea", "fallback")])
+@pytest.mark.parametrize("values", [("50\n", "99\n"), ("99\n", "50\n")])
+def test_a_run_from_start_to_verdict(tmp_path, values, pick, by):
+    status = "passed" if values[by == "model"] == "50\n" else "failed"  # the fixed rule takes the first lane
+    world = World(tmp_path, lane_script(values[0]) + lane_script(values[1]) + [pick])
     assert world.tick() == "running"
     assert world.tick() == status == world.store.get("r")["status"]
     world.check_lanes()
     assert [e["step"] for e in world.events("verifier-final")] == ["final", "patch"]
     assert len(world.events("verifier-dev")) == 2
+    assert [e["response"]["by"] for e in world.events("director-pick") if e["step"] == "choice"] == [by]
     totals = world.store.totals("r")
-    assert totals["model_calls"] == len(world.model.calls) == 14 and 0 < totals["spent_micro_usd"] < 10**6
+    assert totals["model_calls"] == len(world.model.calls) == 15 and 0 < totals["spent_micro_usd"] < 10**6
     shown = json.dumps(world.model.calls) + json.dumps(world.store.get("r")["task"])
     assert "score.py" not in shown and "min_gain" not in shown
 
@@ -87,7 +92,7 @@ class Kill(BaseException):
 
 
 def test_a_run_killed_mid_lane_is_resumed_without_paying_twice(tmp_path):
-    script = lane_script("50\n") + lane_script("99\n")
+    script = lane_script("50\n") + lane_script("99\n") + ['{"lane": "alpha", "reason": ""}']
     world = World(tmp_path, script)
     assert world.tick() == "running"
     finish = world.store.finish

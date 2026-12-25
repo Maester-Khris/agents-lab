@@ -8,7 +8,7 @@ import pytest
 from contract import FakeModel, Model, reserve_micro_usd
 from gate import CapTripped
 from runlog import StaleWriter
-from researcher_calls import ModelCallError, litellm_complete, logged_model_call
+from model_calls import ModelCallError, litellm_complete, logged_model_call
 from researcher_helpers import NODE, make_spec, run
 
 MESSAGES = [{"role": "user", "content": "hi"}]

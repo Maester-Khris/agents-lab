@@ -11,7 +11,7 @@ from conftest import LAB, make_pack
 from director_adk import Director, DirectorAgent
 from runlog import MemoryStore, StaleWriter
 from test_director_grade import StubVerifier
-from test_director_run import MODEL, OK, Lanes
+from test_director_run import MODEL, OK, Lanes, no_answer
 from director_start import DirectorConfig
 
 
@@ -22,7 +22,8 @@ def director(tmp_path, lanes):
         made.append((run_id, fence, max_dev))
         return StubVerifier(store, fence=fence)
 
-    config = DirectorConfig(5000, 20, MODEL, 999, tmp_path / "brief", tmp_path / "work")
+    config = DirectorConfig(5000, 20, MODEL, MODEL, 999, tmp_path / "brief", tmp_path / "work",
+                            no_answer)
     d = Director(store, config, verifier_factory=factory, run_lane=lanes,
                  workspace_factory=lambda brief, root: SimpleNamespace(root=root))
     d.start("r", taskpack.load(make_pack(tmp_path / "pack")))

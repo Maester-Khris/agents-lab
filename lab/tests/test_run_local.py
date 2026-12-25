@@ -169,3 +169,70 @@ def test_a_key_typed_where_its_name_belongs_is_not_printed(tmp_path, capsys):
     assert run_local.main(argument, complete=FakeModel([])) == 2
     printed = capsys.readouterr()
     assert "value-typed-by-mistake" not in printed.out + printed.err
+
+
+# --- the director's model ---
+
+OPENROUTER = "https://openrouter.ai/api/v1"
+OWN_DIRECTOR = {"director-model": "openai/d", "director-base-url": "http://other.invalid/v1",
+                "director-in-usd-per-1m": "3", "director-out-usd-per-1m": "4"}
+
+
+def director_model(tmp_path, **options):
+    work = tmp_path / "work"
+    argument = argv(pack(tmp_path / "pack"), work, **options)
+    assert run_local.main(argument, complete=FakeModel(lane_script("50\n"))) == 0
+    task = run_record(work)["task"]
+    return task["director_model"], task["model"]
+
+
+@pytest.fixture
+def key(monkeypatch):
+    monkeypatch.setenv("MY_GATEWAY_KEY", "value-that-must-stay-out")
+    return {"key-env": "MY_GATEWAY_KEY"}
+
+
+def test_the_director_shares_your_own_link(tmp_path, key):
+    director, researcher = director_model(tmp_path, **key)
+    assert director == researcher and director["base_url"] == "http://127.0.0.1:1/v1"
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+def test_with_no_model_given_the_director_uses_its_default(tmp_path, key, keyed):
+    director, _ = director_model(tmp_path, **NO_MODEL, **(key if keyed else {}))
+    assert director == {"model": "openrouter/google/gemini-helium", "base_url": OPENROUTER, "max_output_tokens": 500,
+                        "in_micro_usd_per_1m": 1_500_000, "out_micro_usd_per_1m": 7_500_000,
+                        "key_env": "MY_GATEWAY_KEY" if keyed else ""}
+
+
+def test_a_director_price_alone_keeps_your_own_link(tmp_path, key):
+    director, researcher = director_model(tmp_path, **key, **{"director-out-usd-per-1m": "9"})
+    assert director == {**researcher, "out_micro_usd_per_1m": 9_000_000}
+
+
+@pytest.mark.parametrize("options", [OWN_DIRECTOR, {**OWN_DIRECTOR, "director-base-url": OPENROUTER},
+                                     {**OWN_DIRECTOR, **NO_MODEL}])
+def test_the_named_key_stays_with_the_researchers_address(tmp_path, key, options):
+    director, researcher = director_model(tmp_path, **key, **options)
+    assert director["model"] == "openai/d" and director["key_env"] == ""
+    assert (director["in_micro_usd_per_1m"], director["out_micro_usd_per_1m"]) == (3_000_000, 4_000_000)
+    assert researcher["key_env"] == "MY_GATEWAY_KEY"
+
+
+def test_another_director_model_on_the_same_address_gets_the_key(tmp_path, key):
+    director, _ = director_model(tmp_path, **key, **{**OWN_DIRECTOR, "director-base-url": "http://127.0.0.1:1/v1"})
+    assert director["model"] == "openai/d" and director["key_env"] == "MY_GATEWAY_KEY"
+
+
+@pytest.mark.parametrize("options, said", [
+    ({"director-base-url": OPENROUTER}, "--director-base-url needs --director-model"),
+    ({**OWN_DIRECTOR, "director-base-url": None}, "--director-model also needs --director-base-url"),
+    ({**OWN_DIRECTOR, "director-in-usd-per-1m": None}, "--director-model also needs --director-in-usd-per-1m"),
+    ({**OWN_DIRECTOR, "director-out-usd-per-1m": None}, "--director-model also needs --director-out-usd-per-1m"),
+    # With no key named, LiteLLM would read the same variable for both addresses.
+    (OWN_DIRECTOR, "--key-env"), ({**OWN_DIRECTOR, "director-base-url": OPENROUTER}, "--key-env"),
+])
+def test_unsafe_or_partial_director_options_are_refused(tmp_path, capsys, options, said):
+    model, work = FakeModel([]), tmp_path / "work"
+    assert run_local.main(argv(pack(tmp_path / "pack"), work, **options), complete=model) == 2
+    assert said in capsys.readouterr().err and not work.exists() and not model.calls
