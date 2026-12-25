@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 import gate
 import runlog
 from contract import LaneResult, LaneSpec, lane_node
-from researcher_calls import ModelCallError, logged_model_call
+from model_calls import ModelCallError, logged_model_call
 from researcher_common import InfraFailure
 from researcher_restore import ResumeFailed, restore_workspace
 from researcher_tools import SubmitInfo, logged_tool_call, open_mcp_tools

@@ -224,6 +224,14 @@ def test_another_director_model_on_the_same_address_gets_the_key(tmp_path, key):
     assert director["model"] == "openai/d" and director["key_env"] == "MY_GATEWAY_KEY"
 
 
+def test_naming_the_variable_litellm_reads_anyway_does_not_share_the_key(tmp_path, capsys, monkeypatch):
+    name = "openai_api_key".upper()
+    monkeypatch.setenv(name, "value-that-must-stay-out")
+    work, options = tmp_path / "work", {**OWN_DIRECTOR, "director-base-url": OPENROUTER, "key-env": name}
+    assert run_local.main(argv(pack(tmp_path / "pack"), work, **options), complete=FakeModel([])) == 2
+    assert "--key-env" in capsys.readouterr().err and not work.exists()
+
+
 @pytest.mark.parametrize("options, said", [
     ({"director-base-url": OPENROUTER}, "--director-base-url needs --director-model"),
     ({**OWN_DIRECTOR, "director-base-url": None}, "--director-model also needs --director-base-url"),

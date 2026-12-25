@@ -1,13 +1,17 @@
-"""The researcher's model calls: logged before and after so replay never pays twice and lost attempts are counted."""
+"""Model calls, logged before and after so replay never pays twice and lost attempts are counted."""
 from __future__ import annotations
 
 import asyncio
 import json
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from contract import Complete, LaneSpec, Model, lane_node, micro_usd, reserve_micro_usd
+from contract import Complete, LaneSpec, Model, micro_usd, reserve_micro_usd
 from researcher_common import spill_response, unspill_response
+from runlog import MemoryStore
 
 TIMEOUT_SECONDS = 120
 RATE_LIMIT_WAITS = (30, 90)  # seconds; together they outlast a two minute provider cooldown
@@ -15,6 +19,19 @@ RATE_LIMIT_WAITS = (30, 90)  # seconds; together they outlast a two minute provi
 
 class ModelCallError(Exception):
     """A model call failed without leaking provider text."""
+
+
+@dataclass(frozen=True)
+class Caller:
+    """What a logged call reads from a LaneSpec, for a caller that is not a lane."""
+    run_id: str
+    node: str
+    fence: int
+    lane_root: Path  # a large reply is spilled under it
+    model: Model
+    store: MemoryStore
+    admit: Callable
+    complete: Complete | None
 
 
 def _status_code(err: Exception) -> int | None:
@@ -110,8 +127,8 @@ def litellm_complete(model: Model) -> Complete:
     return complete
 
 
-async def logged_model_call(spec: LaneSpec, step: int, phase: str, messages: list, tools: list) -> dict:
-    node = lane_node(spec.lane_id)
+async def logged_model_call(spec: LaneSpec | Caller, step: int, phase: str, messages: list, tools: list) -> dict:
+    node = spec.node
     max_output_tokens = spec.model.max_output_tokens
     rates = {
         "in_micro_usd_per_1m": spec.model.in_micro_usd_per_1m,

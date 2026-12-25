@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import time
 from collections.abc import Callable
 
@@ -49,18 +50,18 @@ def _done_launches(store, run_id: str) -> list[dict]:
     )
 
 
-def _apply_stop_rules(store, run_id: str, run: dict, done_launches: list[dict], verifier, fence: int) -> str | None:
+async def _apply_stop_rules(store, run_id: str, run: dict, done_launches: list[dict], fence: int, grade) -> str | None:
     for event in done_launches:
         outcome = (event.get("response") or {}).get("outcome")
         if outcome == "infra_error" or outcome not in OUTCOMES:
             store.set_status(run_id, "error", fence=fence)
             return "error"
         if outcome == "out_of_budget":
-            return grade_run(store, run_id, verifier, fence=fence, capped=True)
+            return await grade(capped=True)
 
     done_steps = {e["step"] for e in done_launches}
     if all(i in done_steps for i in range(len(run["task"]["lanes"]))):
-        return grade_run(store, run_id, verifier, fence=fence)
+        return await grade()
     return None
 
 
@@ -83,7 +84,9 @@ async def run_step(
         store.set_status(run_id, "running", fence=fence)
 
     done_launches = _done_launches(store, run_id)
-    stopped = _apply_stop_rules(store, run_id, run, done_launches, verifier, fence)
+    admit = gate(clock)
+    grade = functools.partial(grade_run, store, run_id, verifier, config, fence=fence, admit=admit)
+    stopped = await _apply_stop_rules(store, run_id, run, done_launches, fence, grade)
     if stopped is not None:
         return stopped
 
@@ -94,7 +97,6 @@ async def run_step(
     name = lane["name"]
     lane_id = f"{name}#1"
     lane_root = config.work_root.resolve() / run_id / name
-    admit = gate(clock)
     try:
         store.begin(
             run_id,
@@ -106,7 +108,7 @@ async def run_step(
             admit=admit,
         )
     except CapTripped:
-        return grade_run(store, run_id, verifier, fence=fence, capped=True)
+        return await grade(capped=True)
     except Conflict:
         current = store.get(run_id)["status"]
         if current in FINAL:
@@ -146,5 +148,5 @@ async def run_step(
         response["error"] = response["error"][:_ERROR_LIMIT]
     store.finish(run_id, DIRECTOR, step, response, fence=fence)
 
-    stopped = _apply_stop_rules(store, run_id, run, _done_launches(store, run_id), verifier, fence)
+    stopped = await _apply_stop_rules(store, run_id, run, _done_launches(store, run_id), fence, grade)
     return "running" if stopped is None else stopped

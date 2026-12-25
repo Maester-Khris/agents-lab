@@ -65,6 +65,10 @@ class LaneSpec:
     dev_check: Callable[[bytes], dict]
     complete: Complete | None = None  # None: the researcher calls LiteLLM with `model`; tests pass FakeModel
 
+    @property
+    def node(self) -> str:
+        return lane_node(self.lane_id)
+
 
 @dataclass(frozen=True)
 class LaneResult:

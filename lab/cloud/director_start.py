@@ -16,6 +16,7 @@ class DirectorConfig:
     max_micro_usd: int
     max_model_calls: int
     model: Model
+    director_model: Model
     token_ceiling: int
     brief_dir: Path
     work_root: Path
@@ -30,6 +31,7 @@ def task_record(pack, config) -> dict:
         "lanes": [{"name": lane.name, "brief": lane.brief} for lane in pack.lanes],
         "lane_model_calls": pack.caps.model_calls,
         "model": dataclasses.asdict(config.model),
+        "director_model": dataclasses.asdict(config.director_model),
         "token_ceiling": config.token_ceiling,
     }
 

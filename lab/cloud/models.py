@@ -16,7 +16,6 @@ class Preset(NamedTuple):
     out_usd_per_1m: float
 
 
-# The director calls no model yet: its entry is read once it has a model step.
 DEFAULTS = {
     "director": Preset("openrouter/google/gemini-helium", OPENROUTER, 1.50, 7.50),
     "researcher": Preset("openrouter/deepseek/deepseek-v4.1-flash-1214", OPENROUTER, 0.10, 0.40),
