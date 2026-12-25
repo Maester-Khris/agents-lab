@@ -31,6 +31,7 @@ if _WRAPPER_DIR not in sys.path:
 
 import ledger  # noqa: E402
 import taskpack  # noqa: E402
+import verdict  # noqa: E402
 
 # Pack-driven globals start with neutral defaults so the module can be imported
 # and restored cleanly by tests before use_pack() is called. Every function reads
@@ -331,15 +332,23 @@ def call_agy(pack: Path, model: str, timeout: int = 600, prompt: str | None = No
     # Read PROMPT at call time instead of freezing it as a default argument at import time.
     active_prompt = PROMPT if prompt is None else prompt
     try:
+        seccomp = verdict._keyring_filter_fd()
+    except verdict.SandboxUnavailableError:
+        return None
+    try:
         proc = subprocess.run(
-            [*sandbox_prefix(pack, DIRECTOR_HOME), "/opt/agy", "-p", active_prompt, "--model", model, "--sandbox"],
+            [*sandbox_prefix(pack, DIRECTOR_HOME), "--seccomp", str(seccomp),
+             "/opt/agy", "-p", active_prompt, "--model", model, "--sandbox"],
             capture_output=True,
             text=True,
             timeout=timeout,
             env={},  # bwrap stays on inside the sandbox: whatever it is started with can be read there, in /proc
+            pass_fds=(seccomp,),
         )
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return None
+    finally:
+        os.close(seccomp)
     if proc.returncode != 0:
         return None
     out = (proc.stdout or "").strip()

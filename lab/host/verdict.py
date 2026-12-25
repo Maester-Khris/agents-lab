@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import errno
 import json
 import math
 import os
@@ -19,6 +20,7 @@ import shutil
 import signal
 import stat
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -43,6 +45,8 @@ REASON_LIMIT, CHANGED_LIMIT, PATH_LIMIT = 4_000, 100, 500
 FILE_LIMIT = 256 * 1024 * 1024
 # Where the sandbox's Python may be, first match wins: the python:slim image keeps it in /usr/local/bin.
 PYTHON_PATHS = ("/usr/bin/python3", "/usr/local/bin/python3")
+# By machine: seccomp's name for its own calls, and the numbers of add_key, request_key and keyctl.
+KEYRING_CALLS = {"x86_64": (0xC000003E, (248, 249, 250)), "aarch64": (0xC00000B7, (217, 218, 219))}
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -187,12 +191,43 @@ def off_limits(pack, path: str, *, existing: bool = False) -> bool:
     return False
 
 
+def _keyring_filter() -> bytes:
+    """A seccomp program, for bwrap's `--seccomp`, under which add_key, request_key and keyctl do not exist.
+
+    bwrap leaves the kernel's keyrings open: a command would get the caller's session keyring, and the user keyrings
+    answer to ids of their own. Calls made for another kind of machine, such as 32-bit ones, are all refused, as their
+    numbers differ. A machine whose numbers are not known here gets no sandbox at all.
+    """
+    machine = os.uname().machine
+    if machine not in KEYRING_CALLS:
+        raise SandboxUnavailableError(f"no system call numbers to close the kernel keyrings on {machine}")
+    arch, numbers = KEYRING_CALLS[machine]
+    load, equal, at_least, give = 0x20, 0x15, 0x35, 0x06  # BPF: load a word, jump if ==, jump if >=, return
+    deny = 4 + len(numbers) + 1  # the place of the last instruction
+    # What seccomp shows the program: the call's number at offset 0, and whose numbers those are at offset 4.
+    program = [(load, 0, 0, 4), (equal, 0, deny - 2, arch), (load, 0, 0, 0),
+               (at_least, deny - 4, 0, 0x40000000)]  # x86_64 has a second set of numbers up there (x32)
+    program += [(equal, deny - len(program) - i - 1, 0, number) for i, number in enumerate(numbers)]
+    program += [(give, 0, 0, 0x7FFF0000), (give, 0, 0, 0x00050000 | errno.ENOSYS)]  # allow; fail with ENOSYS
+    return b"".join(struct.pack("=HBBI", *instruction) for instruction in program)
+
+
+def _keyring_filter_fd() -> int:
+    """A descriptor bwrap reads the filter from; the caller closes it."""
+    program = _keyring_filter()
+    read, write = os.pipe()
+    os.write(write, program)  # far below what a pipe holds
+    os.close(write)
+    return read
+
+
 def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: str | None = None,
-                  share_net: bool = False) -> list[str]:
+                  share_net: bool = False, nests: bool = False) -> list[str]:
     """The one list of what a sandbox may see: bwrap's arguments to run `command` with `sh -c`.
 
     `repo` and `hidden` are the sources of /pack/repo and /pack/hidden. `share_net` keeps the network of the sandbox
-    this one is started in, so it is for a sandbox inside another one only.
+    this one is started in, so it is for a sandbox inside another one only. `nests` is for a sandbox that starts
+    others: they cannot mount a /proc of their own if a part of this one's is covered.
     """
     python = next((p for p in PYTHON_PATHS if os.path.exists(p)), PYTHON_PATHS[0])
     cmd = [
@@ -207,6 +242,8 @@ def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: 
         "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib64", "/lib64",
         "--proc", "/proc",
+        # /proc/keys names every key the caller may see, without any of the calls the filter refuses.
+        *(["--ro-bind", "/dev/null", "/proc/keys"] if not nests and os.path.exists("/proc/keys") else []),
         "--dev", "/dev",
         "--tmpfs", "/tmp",
         "--dir", "/tmp/bin",
@@ -234,6 +271,7 @@ def _run_sandboxed(
     *,
     timeout: float,
     hidden_dir: Path | None = None,
+    nests: bool = False,
 ) -> tuple[int, str, str, bool]:
     """Execute command inside a network-isolated bwrap sandbox.
 
@@ -242,7 +280,8 @@ def _run_sandboxed(
     # Read BWRAP at call time so tests can monkeypatch verdict.BWRAP. It is resolved here, because bwrap gets no PATH
     # of its own.
     hidden = str(hidden_dir.resolve()) if hidden_dir is not None and hidden_dir.is_dir() else None
-    cmd = _sandbox_argv(command, bwrap=shutil.which(BWRAP) or BWRAP, repo=str(repo_dir.resolve()), hidden=hidden)
+    cmd = _sandbox_argv(command, bwrap=shutil.which(BWRAP) or BWRAP, repo=str(repo_dir.resolve()), hidden=hidden,
+                        nests=nests)
     if hidden_dir is not None and hidden is None:
         cmd[cmd.index("--chdir") + 1] = "/pack"  # naming a hidden folder has always meant starting in /pack
 
@@ -251,11 +290,13 @@ def _run_sandboxed(
     # bwrap reports on its own descriptor, closed to the command: no "exit-code" record means the sandbox never started it.
     # It also gets no environment: it stays on as the sandbox's first process, where a command can read in /proc whatever
     # it was started with, keys included. `--clearenv` only clears what the command itself inherits.
+    # The keyring filter is inherited, so it also holds in the sandboxes this one starts.
+    seccomp = _keyring_filter_fd()
     status_read, status_write = os.pipe()
-    cmd[1:1] = ["--json-status-fd", str(status_write)]
+    cmd[1:1] = ["--json-status-fd", str(status_write), "--seccomp", str(seccomp)]
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                pass_fds=(status_write,), start_new_session=True, env={})
+                                pass_fds=(status_write, seccomp), start_new_session=True, env={})
     except BaseException as err:
         os.close(status_read)
         if isinstance(err, OSError):
@@ -263,6 +304,7 @@ def _run_sandboxed(
         raise
     finally:
         os.close(status_write)
+        os.close(seccomp)
 
     tails = [bytearray(), bytearray()]
     readers = [threading.Thread(target=_drain, args=pair, daemon=True)
@@ -307,7 +349,8 @@ def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeo
         "score": _sandbox_argv(score, bwrap=INNER_BWRAP, hidden="/pack/hidden", share_net=True),
     })
     command = f"python3 -I -c {shlex.quote(SUPERVISOR.read_text(encoding='utf-8'))} {shlex.quote(plan)}"
-    code, stdout, stderr, timed_out = _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir)
+    code, stdout, stderr, timed_out = _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir,
+                                                     nests=True)
     if timed_out:
         return CellRun(-1, "", "", True, None)
 
