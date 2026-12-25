@@ -6,7 +6,7 @@ model_key_env_name = "REPLACE_ME" # any variable name in capitals; the value is 
 max_usd           = 0.5
 max_model_calls   = 50
 token_ceiling     = 400000
-max_output_tokens = 4000
+max_output_tokens = 16000
 
 # Set after the image is built, with its digest.
 # image = "us-central1-docker.pkg.dev/your-project-id/lab/run@sha256:..."
