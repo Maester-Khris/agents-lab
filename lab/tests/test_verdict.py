@@ -560,3 +560,32 @@ def test_a_deep_folder_where_the_verdict_goes_does_not_stop_it(tmp_path, scratch
                    cwd=folder, check=True)
     code, result = world.run()
     assert (code, result["verdict"]) == (0, "pass")
+
+
+@pytest.mark.parametrize("last", [
+    "[" * 100_000, '{"ok": true, "score": ' + "1" * 5000 + "}", '{"ok": true, "score": 1' + "0" * 400 + "}",
+], ids=["too-deep", "too-many-digits", "too-big-for-a-float"])
+def test_output_that_cannot_be_read_is_no_result(last):
+    """Candidate code prints it, in a pack whose check shares its sandbox."""
+    assert verdict._parse_metric_output(f"noise\n{last}\n", "score") is None
+
+
+@pytest.mark.parametrize("line", ["[" * 100_000, "1" * 5000], ids=["too-deep", "too-many-digits"])
+def test_a_log_line_that_cannot_be_read_is_skipped(tmp_path, line):
+    world = World(tmp_path)
+    log = world.lane({"value.txt": "80\n"}) / ".agent-state/segments.jsonl"
+    log.write_text(line + "\n" + log.read_text())
+    code, result = world.run()
+    assert (code, result["verdict"]) == (0, "pass"), result
+
+
+def test_a_path_that_only_just_fits_still_gets_a_verdict(tmp_path, scratch):
+    """The copies the checks run on have longer names than the one the patch is applied to."""
+    world = World(tmp_path)
+    folder = world.lane({"value.txt": "80\n"})
+    room = 4095 - len(f"{scratch}/verdict-alpha-12345678/cand/")
+    with (folder / "final.patch").open("a") as patch:
+        patch.write(adds("/".join([*["x" * 200] * (room // 201), "y" * (room % 201 or 1)])))
+    code, result = world.run()
+    assert (code, result["verdict"]) == (1, "fail"), result
+    assert not list(scratch.iterdir())
