@@ -467,3 +467,21 @@ def test_a_served_pack_never_falls_back_to_the_shared_sandbox(tmp_path, monkeypa
     code, result = world.run()
     assert code == 2 and result["verdict"] == "error", result
     assert "sandbox did not start" in result["reason"] and result["isolation"] is None
+
+
+def test_a_cell_lost_on_the_candidate_run_is_an_error_not_a_shared_run(tmp_path, monkeypatch):
+    # The patched run is the one hostile code could upset. It must not be tried again beside the check.
+    world = served(tmp_path)
+    world.lane({"value.txt": "80\n"})
+    real, calls = verdict._run_cell, []
+
+    def lost_after_the_baseline(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == 2:
+            raise verdict.SandboxUnavailableError("gone")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(verdict, "_run_cell", lost_after_the_baseline)
+    code, result = world.run("--repeats", "1")
+    assert len(calls) == 2
+    assert (code, result["verdict"], result["reason"], result["isolation"]) == (2, "error", "gone", "separate"), result
