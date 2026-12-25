@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from gate import CapTripped, gate
-from runlog import FirestoreStore, LeaseHeld
+from runlog import FirestoreStore, LeaseHeld, StoreUnavailable
 
 CAPS = {"max_micro_usd": 1000, "max_model_calls": 100, "max_calls": 200, "max_launches": 2, "deadline": 4e9}
 
@@ -76,3 +76,51 @@ def test_two_processes_acquire_and_one_wins(firestore_client, collection):
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(take, range(2)), key=str) == [1, "held"]
     assert len(stores[0].get("r")["owners"]) == 1
+
+
+CALLS = {"get": lambda s: s.get("r"), "events": lambda s: s.events("r"), "totals": lambda s: s.totals("r"),
+         "begin": lambda s: s.begin("r", "n", 1, "tool", {}), "finish": lambda s: s.finish("r", "n", 0, "x"),
+         "set_status": lambda s: s.set_status("r", "running"), "acquire": lambda s: s.acquire("r", "a", 60)}
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("rpc", ["begin_transaction", "batch_get_documents", "run_query", "commit"])
+def test_an_outage_says_so_wherever_it_hits(firestore_client, collection, monkeypatch, call, rpc):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    store = FirestoreStore(firestore_client, collection=collection)
+    store.create("r", "demo", CAPS)
+    store.begin("r", "n", 0, "tool", {})
+    before, hit = (store.get("r"), store.events("r")), []
+
+    def down(*args, **kwargs):
+        hit.append(rpc)
+        raise ServiceUnavailable("no route")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(firestore_client._firestore_api, rpc, down)
+        try:
+            CALLS[call](store)
+        except StoreUnavailable:
+            assert hit
+        else:
+            assert not hit  # this call does not use that request
+    if hit:
+        assert (store.get("r"), store.events("r")) == before
+
+
+def test_endless_contention_is_an_outage_and_a_refused_write_is_not(firestore_client, collection, monkeypatch):
+    from google.api_core.exceptions import Aborted, InvalidArgument
+
+    store = FirestoreStore(firestore_client, collection=collection, max_attempts=2)
+    store.create("r", "demo", CAPS)
+    for error, seen in ((Aborted("contention"), StoreUnavailable), (InvalidArgument("too big"), InvalidArgument)):
+        def fail(*args, error=error, **kwargs):
+            raise error
+
+        with monkeypatch.context() as patch:
+            patch.setattr(firestore_client._firestore_api, "commit", fail)
+            with pytest.raises(seen):
+                store.set_status("r", "running")
+    with pytest.raises(ValueError):  # the caller's own mistake inside the transaction stays what it is
+        store.begin("r", "n", 0, "model", {}, admit=gate())
