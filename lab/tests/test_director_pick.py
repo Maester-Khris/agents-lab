@@ -1,4 +1,5 @@
 """The director's model picks between patches; whatever goes wrong, the fixed rule picks and the run is graded."""
+import asyncio
 import json
 
 import pytest
@@ -164,3 +165,32 @@ def test_a_stale_owner_raises_before_and_during_the_call(store, grade):  # noqa:
         grade(model)
     assert store.events("r") == before and not model.calls
     assert not [e for e in before if e["node"] == "verifier-final"] and store.get("r")["status"] == "running"
+
+
+def test_a_slow_call_gives_up_so_the_hidden_check_still_has_time(store, grade, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(director_grade, "PICK_SECONDS", 0.05, raising=False)
+
+    async def slow(messages, tools, max_output_tokens):
+        await asyncio.sleep(2)
+        return {"content": reply("l1"), "tool_calls": [], "usage": None, "finish_reason": "stop"}
+
+    assert grade(slow) == [b"patch zero"]
+    made = choice(store)
+    assert made["fallback"] and "Timeout" in made["reason"]
+    assert store.totals("r")["spent_micro_usd"] > 0  # the abandoned call stays counted
+
+
+def test_a_lost_answer_after_the_record_was_written_keeps_it(store, grade, monkeypatch):  # noqa: F811
+    real = store.finish
+
+    def finish(run_id, node, *args, **kwargs):
+        written = real(run_id, node, *args, **kwargs)
+        if node == "director-pick":
+            monkeypatch.setattr(store, "finish", real)
+            raise ConnectionError("the answer was lost")
+        return written
+
+    monkeypatch.setattr(store, "finish", finish)
+    assert grade(FakeModel([reply("l1")])) == [b"patch one"]
+    assert choice(store)["fallback"] is False
+
