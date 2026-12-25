@@ -413,3 +413,29 @@ def test_a_slow_director_does_not_use_up_the_time_the_lanes_have(tmp_path):
 
     run = make(tmp_path, slow, clock=lambda: now[0])
     assert both(run) == PACK and "Timeout" in record(run)["response"]["reason"]
+
+
+@pytest.mark.parametrize("part,key,value,why", [
+    ("caps", "max_model_calls", 21, "cap reached: max_model_calls"),
+    ("task", "lanes", [{"name": "alpha", "brief": "Try."}, {"name": "beta", "brief": "x" * 4001}],
+     "the pack's brief of beta is over 4000 characters"),
+])
+def test_a_kill_before_a_refusal_is_written_down_keeps_why(tmp_path, monkeypatch, part, key, value, why):
+    model = FakeModel([])
+    run = make(tmp_path, model)
+    set_in_run(monkeypatch, run, part, key, value)
+    real = run.store.finish
+
+    def finish(run_id, node, *args, **kwargs):
+        if node == "director-briefs":
+            raise KeyboardInterrupt
+        return real(run_id, node, *args, **kwargs)
+
+    monkeypatch.setattr(run.store, "finish", finish)
+    with pytest.raises(KeyboardInterrupt):
+        run.step()
+    monkeypatch.setattr(run.store, "finish", real)
+    assert [e["state"] for e in records(run)] == ["started"] and not run.launches()
+    assert run.step(run.store.take_over("r")) == "running" and not model.calls
+    made = record(run)["response"]
+    assert made["fallback"] and why in made["reason"] and run.store.totals("r")["model_calls"] == 0
