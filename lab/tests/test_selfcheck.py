@@ -1,5 +1,11 @@
 """Before a run starts, the sandbox must show that it runs Python and keeps the harness out of reach."""
+import contextlib
+import dataclasses
 import json
+import os
+from pathlib import Path
+import re
+import signal
 import socket
 import subprocess
 import sys
@@ -175,3 +181,244 @@ def test_a_variable_left_in_another_process_of_the_sandbox_is_reported(tmp_path,
     wrapper.chmod(0o755)
     monkeypatch.setattr(verdict, "BWRAP", str(wrapper))
     assert "planted environment variable" in "\n".join(selfcheck.problems())
+
+
+# The grading cell: the patched service and the scorer, each in a sandbox of its own inside a third.
+
+
+def _side_by_side(serve, score, repo_dir, hidden_dir, *, timeout):
+    """The old layout: service and scorer in one sandbox."""
+    code, out, err, timed_out = verdict._run_sandboxed(f"cd repo && ({serve}) & cd /pack && {score}", repo_dir,
+                                                       timeout=timeout, hidden_dir=hidden_dir)
+    return verdict.CellRun(code, out, err, timed_out, None)
+
+
+def test_the_local_cell_is_clean():
+    assert selfcheck.cell_problems() == []
+
+
+def test_a_service_beside_the_check_is_reported():
+    text = "\n".join(selfcheck.cell_problems(run=_side_by_side))
+    assert "the service can read a file planted in hidden/" in text
+    assert "the service shares the scorer's process namespace" in text
+    assert "the service has unexpected entries in /pack: hidden" in text
+    assert "a process the service can see holds a pipe" in text
+
+
+def weaken(monkeypatch, *, cell=None, service=None, scorer=None):
+    """Change what `_run_cell` starts. Each argument edits, in place, the argument list `_sandbox_argv` built for the
+    outer sandbox, the service's or the scorer's."""
+    real = verdict._sandbox_argv
+
+    def argv(command, **kwargs):
+        built = real(command, **kwargs)
+        # The two inner sandboxes are given folders of the cell; the outer one is given the host's.
+        if kwargs.get("repo") == "/pack/repo":
+            change = service
+        else:
+            change = scorer if kwargs.get("hidden") == "/pack/hidden" else cell
+        if change:
+            change(built)
+        return built
+
+    monkeypatch.setattr(verdict, "_sandbox_argv", argv)
+
+
+def add(*options):
+    def change(args):
+        i = args.index("/usr/bin/prlimit")
+        args[i:i] = options
+
+    return change
+
+
+def same_processes(args):
+    """No process namespace of its own: its caller's processes, and their /proc."""
+    i = args.index("--unshare-all")
+    shares_net = args[i + 1] == "--share-net"
+    own = ["--unshare-user", "--unshare-ipc", "--unshare-uts", *([] if shares_net else ["--unshare-net"])]
+    args[i:i + 1 + shares_net] = own
+    i = args.index("--proc")
+    args[i:i + 2] = ["--bind", "/proc", "/proc"]  # read-only, a sandbox inside could not set up its user
+
+
+def planted_variable(args):
+    add("--setenv", re.search(r"SELFCHECK_[0-9a-f]+", args[-1]).group(), "leaked")(args)
+
+
+def tidy_run(serve, *args, **kwargs):
+    """`_run_cell`, then end the probe: a cell without a process namespace of its own cannot take it along."""
+    try:
+        return verdict._run_cell(serve, *args, **kwargs)
+    finally:
+        name = re.search(r"SELFCHECK_[0-9a-f]+", serve).group().encode()
+        for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+            with contextlib.suppress(OSError):
+                if name in cmdline.read_bytes():
+                    os.kill(int(cmdline.parent.name), signal.SIGKILL)
+
+
+HARNESS_DIR = str(Path(selfcheck.__file__).resolve().parent)
+BIND_HARNESS = add("--ro-bind", HARNESS_DIR, HARNESS_DIR)
+BIND_VAR = add("--ro-bind", "/var", "/var")
+WRITABLE_USR = add("--bind", "/usr", "/usr")
+
+
+@pytest.mark.parametrize("cell, service, expected", [
+    (None, add("--ro-bind", "/pack/hidden", "/pack/hidden"), "the service can read a file planted in hidden/"),
+    # Not at /pack/hidden: only the look through /proc/*/cwd finds it.
+    (None, add("--ro-bind", "/pack/hidden", "/mnt/hidden", "--chdir", "/mnt"),
+     "the service can read a file planted in hidden/"),
+    (None, add("--dir", "/pack/extra"), "the service has unexpected entries in /pack: extra"),
+    (None, add("--ro-bind", "/usr", "/opt"), "the service has unexpected entries in its root: opt"),
+    (BIND_VAR, BIND_VAR, "the service can read a planted file outside the repo folder"),
+    (BIND_HARNESS, BIND_HARNESS, "the service can read a harness file"),
+    (None, planted_variable, "the service sees a planted environment variable"),
+    (WRITABLE_USR, WRITABLE_USR, "the service's /usr is writable"),
+    (same_processes, same_processes, "the service shares the harness's process namespace"),
+], ids=["hidden", "hidden-elsewhere", "pack", "root", "outside", "harness", "variable", "usr", "harness-processes"])
+def test_a_weakened_cell_is_reported(monkeypatch, cell, service, expected):
+    weaken(monkeypatch, cell=cell, service=service)
+    monkeypatch.setattr(selfcheck, "NETWORK_TARGETS", ())
+    assert expected in "\n".join(selfcheck.cell_problems(run=tidy_run))
+
+
+def test_a_service_that_sees_the_scorers_processes_is_reported(monkeypatch):
+    """Both inside the cell's process namespace: apart from the harness, not from each other."""
+    weaken(monkeypatch, service=same_processes, scorer=same_processes)
+    text = "\n".join(selfcheck.cell_problems())
+    assert "the service shares the scorer's process namespace" in text
+    assert "the harness's process namespace" not in text
+
+
+def test_a_service_that_sees_the_supervisor_is_reported(monkeypatch):
+    """Only the service loses its process namespace: it is apart from the harness and the scorer still, but sees what
+    runs the cell, and could signal it."""
+    weaken(monkeypatch, service=same_processes)
+    assert selfcheck.cell_problems() == ["the service can see the grading cell's supervisor"]
+
+
+def test_the_probe_looks_for_words_the_supervisor_holds():
+    """A reworded docstring must not blind the check. The probe writes the words in two halves, or it would find them in
+    its own command line."""
+    words = "Runs inside the grading cell"
+    assert words in verdict.SUPERVISOR.read_text(encoding="utf-8")
+    assert 'b"Runs inside the " b"grading cell"' in selfcheck.CELL_PROBE and words not in selfcheck.CELL_PROBE
+
+
+@pytest.mark.parametrize("path", ["/tmp/h", "/pack/repo/h"])
+def test_the_check_bound_into_the_service_under_another_name_is_reported(monkeypatch, path):
+    weaken(monkeypatch, service=add("--ro-bind", "/pack/hidden", path))
+    assert selfcheck.cell_problems() == ["the service can read a file planted in hidden/"]
+
+
+def test_a_scorer_that_is_given_the_repo_is_reported(monkeypatch):
+    weaken(monkeypatch, scorer=add("--ro-bind", "/pack/repo", "/pack/repo"))
+    assert selfcheck.cell_problems() == ["the scorer's /pack should hold only hidden, and holds: hidden, repo"]
+
+
+def test_a_cell_on_the_host_network_is_reported(monkeypatch, listener):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        free = server.getsockname()[1]
+    monkeypatch.setattr(selfcheck, "CELL_PORT", free)  # the probe serves on the host's loopback here
+    weaken(monkeypatch, cell=add("--share-net"))
+    text = "\n".join(selfcheck.cell_problems())
+    assert f"the service can reach {listener}" in text
+    assert "the service shares the harness's network namespace" in text
+
+
+def spoil_supervisor(tmp_path, monkeypatch, old, new):
+    source = verdict.SUPERVISOR.read_text(encoding="utf-8")
+    assert old in source
+    spoiled = tmp_path / "grading_cell.py"
+    spoiled.write_text(source.replace(old, new), encoding="utf-8")
+    monkeypatch.setattr(verdict, "SUPERVISOR", spoiled)
+
+
+def test_a_pipe_handed_to_the_service_is_reported(tmp_path, monkeypatch):
+    spoil_supervisor(tmp_path, monkeypatch, "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL",
+                     "stdout=subprocess.PIPE, stderr=subprocess.DEVNULL")
+    assert selfcheck.cell_problems() == ["a process the service can see holds a pipe"]
+
+
+def test_a_variable_left_in_another_process_of_the_service_is_reported(tmp_path, monkeypatch):
+    """The sandbox's first process keeps what bwrap was started with, whatever `--clearenv` says."""
+    spoil_supervisor(tmp_path, monkeypatch, "env={}", 'env=dict.fromkeys('
+                     '__import__("re").findall("SELFCHECK_[0-9a-f]+", argv[-1]), "left behind")')
+    assert "the service sees a planted environment variable" in selfcheck.cell_problems()
+
+
+@pytest.mark.parametrize("answer", [
+    verdict.CellRun(1, "", "refused", False, None),
+    verdict.CellRun(-1, "", "", True, None),
+    verdict.CellRun(0, "", "", False, None),
+    verdict.CellRun(0, "{}\n", "", False, 0),
+])
+def test_a_silent_cell_is_a_problem(answer):
+    assert selfcheck.cell_problems(run=lambda *args, **kwargs: answer)
+
+
+@pytest.fixture(scope="module")
+def clean_cell_run():
+    """What a sound cell answers, to be spoiled one way at a time."""
+    seen = []
+
+    def record(*args, **kwargs):
+        seen.append(verdict._run_cell(*args, **kwargs))
+        return seen[0]
+
+    assert selfcheck.cell_problems(run=record) == []
+    return seen[0]
+
+
+def answering(**changes):
+    """The clean run with these answers in its report changed; `...` takes the answer out."""
+    def spoil(run):
+        report = {**json.loads(run.stdout), **changes}
+        report = {key: value for key, value in report.items() if value is not ...}
+        return dataclasses.replace(run, stdout=json.dumps(report))
+
+    return spoil
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda run: dataclasses.replace(run, code=1),
+    lambda run: dataclasses.replace(run, timed_out=True),
+    lambda run: dataclasses.replace(run, service_exit=0),
+    answering(hidden=...), answering(hidden=None),
+    answering(pipe=...), answering(pipe=None),
+    answering(pack=...), answering(pack="repo"), answering(pack=[1]),
+    answering(scorer_pid_ns=...), answering(scorer_pid_ns=None),
+    answering(env=None), answering(network=[]),
+    answering(supervisor=...), answering(supervisor=None),
+    answering(scorer_pack=...), answering(scorer_pack="hidden"), answering(scorer_pack=[1]), answering(scorer_pack=[]),
+])
+def test_a_clean_cell_report_counts_only_from_a_cell_that_finished_properly(clean_cell_run, spoil):
+    assert selfcheck.cell_problems(run=lambda *args, **kwargs: spoil(clean_cell_run))
+
+
+def test_a_machine_that_cannot_nest_is_reported(monkeypatch):
+    monkeypatch.setattr(verdict, "INNER_BWRAP", "/usr/bin/false")
+    found = selfcheck.cell_problems()
+    assert len(found) == 1 and "unavailable" in found[0]
+
+
+def test_what_the_cell_check_plants_is_outside_the_sandboxes_and_removed_afterwards():
+    seen = []
+
+    def record(serve, score, repo_dir, hidden_dir, *, timeout):
+        seen.append((serve, list(hidden_dir.iterdir()), repo_dir, hidden_dir))
+        return verdict.CellRun(1, "", "", False, None)
+
+    before = dict(os.environ)
+    selfcheck.cell_problems(run=record)
+    serve, planted, repo_dir, hidden_dir = seen[0]
+    assert "/var/tmp/selfcheck-" in serve  # under /tmp the sandbox's own /tmp would hide it anyway
+    assert len(planted) == 1 and planted[0].name in serve
+    assert dict(os.environ) == before and not repo_dir.exists() and not hidden_dir.exists()
+
+
+def test_main_also_reports_the_cell(monkeypatch, capsys):
+    monkeypatch.setattr(selfcheck, "problems", lambda: [])
+    monkeypatch.setattr(selfcheck, "cell_problems", lambda: ["a cell problem"])
+    assert selfcheck.main() == 1 and "a cell problem" in capsys.readouterr().err
