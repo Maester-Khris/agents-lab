@@ -1,9 +1,11 @@
 """Before a run starts, the sandbox must show that it runs Python and keeps the harness out of reach."""
+import contextlib
 import dataclasses
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -244,6 +246,18 @@ def planted_variable(args):
     add("--setenv", re.search(r"SELFCHECK_[0-9a-f]+", args[-1]).group(), "leaked")(args)
 
 
+def tidy_run(serve, *args, **kwargs):
+    """`_run_cell`, then end the probe: a cell without a process namespace of its own cannot take it along."""
+    try:
+        return verdict._run_cell(serve, *args, **kwargs)
+    finally:
+        name = re.search(r"SELFCHECK_[0-9a-f]+", serve).group().encode()
+        for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+            with contextlib.suppress(OSError):
+                if name in cmdline.read_bytes():
+                    os.kill(int(cmdline.parent.name), signal.SIGKILL)
+
+
 HARNESS_DIR = str(Path(selfcheck.__file__).resolve().parent)
 BIND_HARNESS = add("--ro-bind", HARNESS_DIR, HARNESS_DIR)
 BIND_VAR = add("--ro-bind", "/var", "/var")
@@ -266,7 +280,7 @@ WRITABLE_USR = add("--bind", "/usr", "/usr")
 def test_a_weakened_cell_is_reported(monkeypatch, cell, service, expected):
     weaken(monkeypatch, cell=cell, service=service)
     monkeypatch.setattr(selfcheck, "NETWORK_TARGETS", ())
-    assert expected in "\n".join(selfcheck.cell_problems())
+    assert expected in "\n".join(selfcheck.cell_problems(run=tidy_run))
 
 
 def test_a_service_that_sees_the_scorers_processes_is_reported(monkeypatch):
