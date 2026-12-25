@@ -24,6 +24,14 @@ class StaleWriter(Exception):
     """Caller fence token is behind the run's current fence."""
 
 
+class LeaseHeld(Exception):
+    """Another owner holds the run, until `expires_at` unless it renews."""
+
+    def __init__(self, expires_at):
+        super().__init__(f"the run is held until {expires_at}")
+        self.expires_at = expires_at
+
+
 def _jcopy(value):
     return json.loads(json.dumps(value))
 
@@ -37,6 +45,46 @@ def _money(value):
 def _hash_request(request):
     canonical = json.dumps(request, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _check_fence(run, fence):
+    if fence != run["fence"]:
+        raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
+
+
+# The lease decides who may start, the fence who may write: a write never looks at the clock.
+
+def _acquire(run, owner, ttl, now):
+    lease = run["lease"]
+    if lease is None or lease["owner"] != owner:  # the same owner again is a retry after a lost answer
+        if lease is not None and now < lease["expires_at"]:
+            raise LeaseHeld(lease["expires_at"])
+        run["fence"] += 1
+        run["owners"].append({"fence": run["fence"], "owner": owner, "at": now})
+    run["lease"] = {"owner": owner, "expires_at": now + ttl}
+    return run["fence"]
+
+
+def _renew(run, owner, fence, ttl, now):
+    _check_fence(run, fence)
+    if run["lease"] is None or run["lease"]["owner"] != owner:
+        raise StaleWriter("the lease was released")
+    run["lease"]["expires_at"] = now + ttl
+
+
+def _release(run, owner, fence):
+    if fence == run["fence"] and run["lease"] is not None and run["lease"]["owner"] == owner:
+        run["lease"] = None
+
+
+def _take_over(run):
+    run["fence"] += 1
+    run["lease"] = None
+    return run["fence"]
+
+
+def _try(fence, at, reserve):
+    return {"fence": fence, "at": at, "reserved_micro_usd": reserve}
 
 
 class MemoryStore:
@@ -58,7 +106,7 @@ class MemoryStore:
                 return _jcopy(run), False
             run = {
                 "run_id": run_id, "task": task_copy, "caps": caps_copy,
-                "status": "created", "fence": 0, "created_at": self._clock(),
+                "status": "created", "fence": 0, "created_at": self._clock(), "lease": None, "owners": [],
             }
             self._runs[run_id] = {"run": run, "events": [], "by_key": {}}
             return _jcopy(run), True
@@ -72,8 +120,7 @@ class MemoryStore:
             raise ValueError(f"unknown status: {status!r}")
         with self._lock:
             run = self._runs[run_id]["run"]
-            if fence != run["fence"]:
-                raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
+            _check_fence(run, fence)
             if run["status"] == status:
                 return
             if run["status"] in FINAL:
@@ -82,9 +129,22 @@ class MemoryStore:
 
     def take_over(self, run_id):
         with self._lock:
-            run = self._runs[run_id]["run"]
-            run["fence"] += 1
-            return run["fence"]
+            return _take_over(self._runs[run_id]["run"])
+
+    def acquire(self, run_id, owner, ttl):
+        """Hold the run for `ttl` seconds and return the fence to write under, or raise LeaseHeld."""
+        with self._lock:
+            return _acquire(self._runs[run_id]["run"], owner, ttl, self._clock())
+
+    def renew(self, run_id, owner, fence, ttl):
+        """Hold it for `ttl` seconds from now, or raise StaleWriter."""
+        with self._lock:
+            _renew(self._runs[run_id]["run"], owner, fence, ttl, self._clock())
+
+    def release(self, run_id, owner, fence):
+        """Let the next owner in at once. Nothing happens if there is one already."""
+        with self._lock:
+            _release(self._runs[run_id]["run"], owner, fence)
 
     def begin(self, run_id, node, step, kind, request, *, fence=0, reserve_micro_usd=0, admit=None):
         if kind not in _KINDS:
@@ -95,25 +155,25 @@ class MemoryStore:
         with self._lock:
             entry = self._runs[run_id]
             run = entry["run"]
+            _check_fence(run, fence)  # first: a stale owner is served no replay either
             existing = entry["by_key"].get(key)
             if existing is not None:
                 if existing["kind"] != kind or existing["request_hash"] != req_hash:
                     raise Conflict(f"conflicting call for {key!r}")
                 if existing["state"] == "done":
                     return _jcopy(existing)
-            if fence != run["fence"]:
-                raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
             if run["status"] in FINAL:
                 raise Conflict(f"run {run_id!r} is in final status {run['status']!r}")
             if admit is not None:
                 admit(_jcopy(run), self._totals(entry), kind, reserve)
+            now = self._clock()
             if existing is None:
                 event = {
                     "seq": len(entry["events"]), "node": key[0], "step": key[1], "kind": kind,
                     "request_hash": req_hash, "state": "started", "attempts": 1,
                     "reserved_micro_usd": reserve, "attempt_micro_usd": reserve, "lost_micro_usd": 0,
                     "cost_micro_usd": 0, "response": None,
-                    "started_at": self._clock(), "finished_at": None,
+                    "started_at": now, "finished_at": None, "tries": [_try(fence, now, reserve)],
                 }
                 entry["events"].append(event)
                 entry["by_key"][key] = event
@@ -122,6 +182,7 @@ class MemoryStore:
             existing["attempt_micro_usd"] = reserve
             existing["attempts"] += 1
             existing["reserved_micro_usd"] += reserve
+            existing["tries"].append(_try(fence, now, reserve))
             return _jcopy(existing)
 
     def finish(self, run_id, node, step, response, *, cost_micro_usd=0, fence=0):
@@ -129,8 +190,7 @@ class MemoryStore:
         with self._lock:
             entry = self._runs[run_id]
             run = entry["run"]
-            if fence != run["fence"]:
-                raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
+            _check_fence(run, fence)
             event = entry["by_key"][(_jcopy(node), _jcopy(step))]
             if event["state"] == "done":
                 raise Conflict(f"event {(node, step)!r} already done")
@@ -219,6 +279,7 @@ class FirestoreStore:
                 return run, False
             run = {
                 "run_id": run_id, "task": task, "caps": caps, "status": "created", "fence": 0, "created_at": now(),
+                "lease": None, "owners": [],
             }
             totals = dict.fromkeys([*_KINDS.values(), "steps", "spent_micro_usd"], 0)
             transaction.create(ref, _row(run, totals))
@@ -236,8 +297,7 @@ class FirestoreStore:
 
         def work(transaction):
             run, totals = self._read(ref, run_id, transaction)
-            if fence != run["fence"]:
-                raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
+            _check_fence(run, fence)
             if run["status"] == status:
                 return
             if run["status"] in FINAL:
@@ -246,16 +306,28 @@ class FirestoreStore:
 
         self._transact(work)
 
-    def take_over(self, run_id):
+    def _change_run(self, run_id, change):
         ref = self._ref(run_id)
 
         def work(transaction):
             run, totals = self._read(ref, run_id, transaction)
-            run["fence"] += 1
+            result = change(run)
             transaction.set(ref, _row(run, totals))
-            return run["fence"]
+            return result
 
         return self._transact(work)
+
+    def take_over(self, run_id):
+        return self._change_run(run_id, _take_over)
+
+    def acquire(self, run_id, owner, ttl):
+        return self._change_run(run_id, lambda run: _acquire(run, owner, ttl, self._clock()))
+
+    def renew(self, run_id, owner, fence, ttl):
+        self._change_run(run_id, lambda run: _renew(run, owner, fence, ttl, self._clock()))
+
+    def release(self, run_id, owner, fence):
+        self._change_run(run_id, lambda run: _release(run, owner, fence))
 
     def begin(self, run_id, node, step, kind, request, *, fence=0, reserve_micro_usd=0, admit=None):
         if kind not in _KINDS:
@@ -268,14 +340,13 @@ class FirestoreStore:
 
         def work(transaction):
             run, totals = self._read(ref, run_id, transaction)
+            _check_fence(run, fence)  # first: a stale owner is served no replay either
             event = _event(event_ref.get(transaction=transaction))
             if event is not None:
                 if event["kind"] != kind or event["request_hash"] != req_hash:
                     raise Conflict(f"conflicting call for {(node, step)!r}")
                 if event["state"] == "done":
                     return event
-            if fence != run["fence"]:
-                raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
             if run["status"] in FINAL:
                 raise Conflict(f"run {run_id!r} is in final status {run['status']!r}")
             if admit is not None:  # in the transaction, so the check and the write are one step
@@ -286,7 +357,7 @@ class FirestoreStore:
                     "request_hash": req_hash, "state": "started", "attempts": 1,
                     "reserved_micro_usd": reserve, "attempt_micro_usd": reserve, "lost_micro_usd": 0,
                     "cost_micro_usd": 0, "response": None,
-                    "started_at": now(), "finished_at": None,
+                    "started_at": now(), "finished_at": None, "tries": [],
                 }
                 totals["steps"] += 1
             else:
@@ -294,6 +365,7 @@ class FirestoreStore:
                 event["attempt_micro_usd"] = reserve
                 event["attempts"] += 1
                 event["reserved_micro_usd"] += reserve
+            event["tries"].append(_try(fence, now(), reserve))
             totals[_KINDS[kind]] += 1
             totals["spent_micro_usd"] += reserve
             transaction.set(event_ref, {"seq": event["seq"], "event": json.dumps(event)})
@@ -310,8 +382,7 @@ class FirestoreStore:
 
         def work(transaction):
             run, totals = self._read(ref, run_id, transaction)
-            if fence != run["fence"]:
-                raise StaleWriter(f"stale fence {fence}, current {run['fence']}")
+            _check_fence(run, fence)
             event = _event(event_ref.get(transaction=transaction))
             if event is None:
                 raise KeyError((node, step))
