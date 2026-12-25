@@ -1,12 +1,16 @@
-"""One patch is picked from the log alone and graded once; anything doubtful is an error, never another patch."""
+"""One patch is picked and graded once; a damaged file of the picked patch is an error, never another patch."""
+import asyncio
 import dataclasses
 import hashlib
 import threading
 
 import pytest
 
-from contract import LaneResult
-from director_grade import grade_run, select_patch
+import director_grade
+from contract import LaneResult, Model
+from director_grade import select_patch
+from director_start import DirectorConfig
+from gate import gate
 from runlog import MemoryStore, StaleWriter
 from verifier import Verifier, VerifierError
 
@@ -25,10 +29,25 @@ class StubVerifier(Verifier):
         return {"verdict": self.verdict, "reason": ""}
 
 
+async def no_answer(*_):
+    raise RuntimeError("no model here")
+
+
+def grade_run(store, run_id, verifier, *, fence, capped=False, complete=no_answer, work_root=None):
+    config = DirectorConfig(1, 1, MODEL, MODEL, 1, None, work_root, complete)
+    return asyncio.run(director_grade.grade_run(store, run_id, verifier, config, fence=fence, admit=gate(),
+                                                capped=capped))
+
+
+MODEL = Model("openai/director", "http://x/v1", 500, 1_000_000, 2_000_000)
+CAPS = {"deadline": 4e9, "max_micro_usd": 10**7, "max_model_calls": 9, "max_launches": 9, "max_calls": 99}
+
+
 @pytest.fixture
 def store():
     s = MemoryStore()
-    s.create("r", {}, {})
+    s.create("r", {"goal": "Lower it.", "lanes": [{"name": f"l{i}", "brief": f"brief {i}"} for i in range(4)],
+                   "director_model": dataclasses.asdict(MODEL)}, CAPS)
     s.set_status("r", "running")
     return s
 

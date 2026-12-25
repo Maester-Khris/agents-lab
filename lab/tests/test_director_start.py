@@ -12,10 +12,11 @@ from director_start import DirectorConfig, compute_caps, start, task_record
 from runlog import MemoryStore
 
 MODEL = Model("openai/m", "http://x/v1", 100, 3, 4)
+DIRECTOR = Model("openai/d", "http://y/v1", 100, 5, 6)
 
 
 def config(**over):
-    values = dict(max_micro_usd=5000, max_model_calls=20, model=MODEL, token_ceiling=999,
+    values = dict(max_micro_usd=5000, max_model_calls=20, model=MODEL, director_model=DIRECTOR, token_ceiling=999,
                   brief_dir=Path("/b"), work_root=Path("/w"))
     return DirectorConfig(**{**values, **over})
 
@@ -35,7 +36,8 @@ def test_a_run_is_created_with_its_caps_and_task(tmp_path):
         "name": "demo", "goal": "Make the demo service faster.", "protected": ["tests/"], "dev_command": None,
         "lanes": [{"name": "alpha", "brief": "Brief for the alpha lane."},
                   {"name": "beta", "brief": "Brief for the beta lane."}],
-        "lane_model_calls": 10, "model": dataclasses.asdict(MODEL), "token_ceiling": 999}
+        "lane_model_calls": 10, "model": dataclasses.asdict(MODEL),
+        "director_model": dataclasses.asdict(DIRECTOR), "token_ceiling": 999}
     assert "bench.py" not in json.dumps(run["task"]) and "hidden" not in json.dumps(run["task"])
 
 

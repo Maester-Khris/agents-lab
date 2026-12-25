@@ -21,7 +21,7 @@ _USER_ID = "director"
 
 
 class DirectorAgent(BaseAgent):
-    """Model-free ADK agent that executes one director step."""
+    """ADK agent that executes one director step. ADK is given no model: the patch pick calls its own."""
 
     name: str = "director"
     store: Any

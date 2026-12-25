@@ -8,7 +8,7 @@ import pytest
 
 import taskpack
 from conftest import make_pack
-from contract import LaneResult, Model, check_lane_log, lane_node
+from contract import FakeModel, LaneResult, Model, check_lane_log, lane_node
 from director_run import make_dev_check, run_step
 from director_start import DirectorConfig, start
 from runlog import MemoryStore, StaleWriter
@@ -16,6 +16,10 @@ from test_director_grade import StubVerifier, lane
 from verifier import DevLimit
 
 MODEL = Model("openai/m", "http://x/v1", 100, 3, 4)
+
+
+async def no_answer(*_):
+    raise RuntimeError("no model here")
 
 
 class Lanes:
@@ -56,7 +60,8 @@ OK = {"patch": b"the patch"}
 class Run:
     def __init__(self, tmp_path, lanes, *, verdict="pass", clock=lambda: 1000.0, **over):
         self.store, self.lanes, self.clock, self.tmp = MemoryStore(), lanes, clock, tmp_path
-        self.config = DirectorConfig(**{**dict(max_micro_usd=5000, max_model_calls=20, model=MODEL, token_ceiling=999,
+        self.config = DirectorConfig(**{**dict(max_micro_usd=5000, max_model_calls=20, model=MODEL,
+                                              director_model=MODEL, token_ceiling=999, complete=no_answer,
                                               brief_dir=tmp_path / "brief", work_root=tmp_path / "work"), **over})
         start(self.store, "r", taskpack.load(make_pack(tmp_path / "pack")), self.config, clock=lambda: 1000.0)
         self.verifier = StubVerifier(self.store, verdict=verdict)
@@ -80,7 +85,7 @@ def test_one_lane_per_step_then_one_final_grade(tmp_path):
     assert (spec.run_id, spec.lane_name, spec.lane_id, spec.fence) == ("r", "alpha", "alpha#1", 0)
     assert (spec.goal, spec.lane_brief) == ("Make the demo service faster.", "Brief for the alpha lane.")
     assert spec.protected == ("tests/",) and spec.dev_command is None and spec.model == MODEL
-    assert (spec.max_model_calls, spec.token_ceiling, spec.complete) == (10, 999, None)
+    assert (spec.max_model_calls, spec.token_ceiling, spec.complete) == (10, 999, no_answer)
     assert spec.lane_root == (tmp_path / "work").resolve() / "r" / "alpha" and spec.workspace.root == spec.lane_root
     assert spec.store is run.store and not hasattr(spec, "verifier")
     first = run.launches()[0]
@@ -88,6 +93,28 @@ def test_one_lane_per_step_then_one_final_grade(tmp_path):
     assert run.step() == "passed" and run.finals() == [b"a"]
     before = run.store.events("r")
     assert run.step() == "passed" and run.store.events("r") == before and len(run.lanes.specs) == 2
+
+
+def test_the_directors_model_picks_between_the_lanes(tmp_path):
+    model = FakeModel(['{"lane": "beta", "reason": "smaller"}'])
+    run = Run(tmp_path, Lanes(alpha=[{"patch": b"a"}], beta=[{"patch": b"b"}]), complete=model)
+    assert (run.step(), run.step()) == ("running", "passed") and run.finals() == [b"b"]
+    assert run.step() == "passed" and len(model.calls) == 1
+
+
+def test_a_run_past_its_deadline_is_graded_without_the_model(tmp_path):
+    model, now = FakeModel([]), [1000.0]
+    run = Run(tmp_path, Lanes(alpha=[{"patch": b"a"}], beta=[{"patch": b"b"}]), complete=model, clock=lambda: now[0])
+    run.step()
+    launched = run.lanes.__call__
+
+    async def slow(spec):
+        result = await launched(spec)
+        now[0] = 10**9
+        return result
+
+    run.lanes = slow
+    assert run.step() == "passed" and run.finals() == [b"a"] and not model.calls
 
 
 def test_a_failing_grade_fails_the_run(tmp_path):
