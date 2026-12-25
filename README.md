@@ -8,20 +8,25 @@ A **task pack** (`task.json` in a folder) describes the job:
 
 - the goal, and an optional repo (a path, or a URL and ref)
 - protected paths the agents may not change
-- a visible dev check and a hidden final check (command, metric, direction)
+- a visible dev check and a hidden final check (command, metric, direction, and optionally the service to start)
 - one to four lanes, each with a brief, and caps on time, runner requests and model calls
 
 The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the host, from the saved patch, in a sandbox without network. The repo reaches the pod as a git bundle on a work branch with no remote, so nothing can be pushed. `SPEC.md` and `START.md`, the documents the agents read, are generated from the pack and never contain the final check's command.
 
+A final check may name a service to start, in `serve`. It runs in the repo and has to stay in the foreground: its sandbox ends when the command does. The check's `command` starts at the same time and waits for the service itself. It finds no repo beside it, only the pack's `hidden/` folder, so a pack with `serve` needs one. What the service answers comes from patched code, so the check should not trust it.
+
 ## Threat model
 
-Repo contents, model output and patches are not trusted. The hidden check, the verdict, the model key and the host are what needs protecting.
+Repo contents, model output and patches are not trusted. The aim is to protect the hidden check, the verdict, the model key and the host. The protection is partial: the known gaps are listed below.
 
-- **While agents work** in a run of `lab/cloud/run_local.py`, locally or in the Cloud Run job, their commands run without the hidden check, without the host's environment and without network. A test plants instructions in a repo's README, has a scripted stand-in model follow them, and checks in the run log that each attempt made while the agent works failed. The patch it ends with, which reads the check, passes grading today, as the next point says. The test does not show whether a real model would follow the instructions, and does not cover the minikube path. An agent's pod there has network access (the model gate, Redis, DNS, and a proxy to a short list of research hosts) and may hold an optional search key.
-- **While a patch is graded**, its code shares the sandbox with the hidden check, so a hostile patch can read the check or fake its result. A test shows the read; none shows a faked result.
+- **While agents work** in a run of `lab/cloud/run_local.py`, locally or in the Cloud Run job, their commands run without the hidden check, without the host's environment and without network. A test plants instructions in a repo's README, has a scripted stand-in model follow them, and checks in the run log that each attempt made while the agent works failed. The test does not show whether a real model would follow the instructions, and does not cover the minikube path. An agent's pod there has network access (the model gate, Redis, DNS, and a proxy to a short list of research hosts) and may hold an optional search key.
+- **While a patch is graded**, a pack that names a `serve` command has the patched service in one sandbox and the hidden check in another. The service does not see the check's folder or processes, the check does not see the repo, they talk over a loopback address of their own, and what the service prints is thrown away. In the test above, the agent ends with a patch that tries to read the check's answers: it gains nothing, and the run ends `failed`.
+- **A self-check** probes the agents' sandbox and the grading ones before a Cloud Run job calls a model, and the job starts no run if it reports a problem. The separate grading has run locally only, not yet on Cloud Run. The same is true of the self-check's test of it.
 
 What this does not stop:
 
+- A pack without `serve` runs the patched code in one sandbox with the hidden check, which it can read and so pass without being better. A test shows this. The verdict records `"isolation": "shared"`.
+- The sandboxes share the host's kernel session keyring. Code in one, the agents' commands and patched code alike, can read or erase what that keyring holds on the machine that runs it, and can leave something there for a later benchmark repeat. This was seen on a developer machine, not checked in a Cloud Run job, and is not fixed.
 - The repo's own tests run patched code, so a hostile patch can fool them, including the example's flush and restart tests.
 - The patched service sees every benchmark request and could treat them specially.
 - Nothing limits memory or process count.
@@ -53,7 +58,7 @@ The lab is tested, and the first example task pack is in (`examples/llm-chat-blo
 
 The director and the researchers run through `lab/cloud/run_local.py`, locally or as one Cloud Run job. The director follows fixed rules, except that its own model picks which patch is graded when there are several; if that call fails, a fixed rule picks. This pick is new and has not been in a paid run. The models are chosen per run: OpenRouter defaults, or your own OpenAI-compatible link, with a price ceiling per call. Both ways, the agents' commands run in a bwrap sandbox without network, which does not limit memory or process count.
 
-Two runs on Cloud Run have reached `passed` on the example pack. In the latest, both researchers returned a patch and the first one in order was graded: p95 latency went from 356 ms to 57 ms, in under 5 minutes, with 20 model calls and about 3 US cents of model spend. Neither researcher used the dev check. Local runs with a free model have passed on the same pack. [docs/decisions.md](docs/decisions.md) has the details.
+Two runs on Cloud Run have reached `passed` on the example pack. In the latest, both researchers returned a patch and the first one in order was graded: p95 latency went from 356 ms to 57 ms, in under 5 minutes, with 20 model calls and about 3 US cents of model spend. Neither researcher used the dev check. Local runs with a free model have passed on the same pack. All of these were graded the old way, with the patched code in one sandbox with the hidden check. [docs/decisions.md](docs/decisions.md) has the details.
 
 To deploy it, see `infra/terraform.tfvars.example`. Executing the job starts a paid model run.
 
@@ -67,4 +72,4 @@ It needs the folder the run was started in, the same code and the same pack, and
 
 A run logged in memory ends with its process, and a Cloud Run job cannot be resumed: the lanes' files go with the job. Only the example pack has been run.
 
-PLANNED: running the candidate's code apart from the hidden check, in a sandbox with its own image and no identity; resuming a Cloud Run job; tracing; a budget halt; CI.
+PLANNED: a sandbox image per task, memory limits and no identity for the candidate's code; resuming a Cloud Run job; tracing; a budget halt; CI.
