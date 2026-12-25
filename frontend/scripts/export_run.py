@@ -159,8 +159,9 @@ def launches(raw_events):
 def graded_index(events, responses):
     """Which launch's patch was graded, or None.
 
-    The verifier records the hash of that patch; in runs from before it did, it is the first patch. Two lanes can
-    leave the same patch: the director's pick says which one was meant.
+    The verifier records the hash of that patch; for runs from before it did, the first patch is taken, which is
+    wrong where a later lane was the one that passed the dev check. Two lanes can leave the same patch: the
+    director's pick says which one was meant.
     """
     digest = next((e["response"]["patch"] for e in events
                    if e.get("node") == "verifier-final" and "patch" in (e.get("response") or {})), None)

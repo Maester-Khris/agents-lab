@@ -51,6 +51,14 @@ def test_the_lane_the_fallback_picked_is_marked(store, tmp_path):
     assert marked(store) == ("l1", ["l1"])
 
 
+def test_the_recorded_patch_decides_when_there_is_no_pick(store, tmp_path):
+    """A cap can refuse the pick call, and the patch graded then can be a later lane's."""
+    lane(store, tmp_path, 0, b"a")
+    lane(store, tmp_path, 1, b"b")
+    Scored(store).final(b"b")
+    assert marked(store) == ("l1", ["l1"])
+
+
 def test_without_a_record_of_the_graded_patch_the_first_patch_is_marked(store, tmp_path):
     """Runs recorded before the verifier kept the patch."""
     lane(store, tmp_path, 0, None)
