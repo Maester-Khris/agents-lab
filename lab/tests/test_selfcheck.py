@@ -210,10 +210,11 @@ def weaken(monkeypatch, *, cell=None, service=None, scorer=None):
 
     def argv(command, **kwargs):
         built = real(command, **kwargs)
-        if kwargs["bwrap"] != verdict.INNER_BWRAP:
-            change = cell
+        # The two inner sandboxes are given folders of the cell; the outer one is given the host's.
+        if kwargs.get("repo") == "/pack/repo":
+            change = service
         else:
-            change = service if kwargs.get("repo") else scorer
+            change = scorer if kwargs.get("hidden") == "/pack/hidden" else cell
         if change:
             change(built)
         return built
@@ -236,7 +237,7 @@ def same_processes(args):
     own = ["--unshare-user", "--unshare-ipc", "--unshare-uts", *([] if shares_net else ["--unshare-net"])]
     args[i:i + 1 + shares_net] = own
     i = args.index("--proc")
-    args[i:i + 2] = ["--ro-bind", "/proc", "/proc"]
+    args[i:i + 2] = ["--bind", "/proc", "/proc"]  # read-only, a sandbox inside could not set up its user
 
 
 def planted_variable(args):
