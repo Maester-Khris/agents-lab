@@ -194,3 +194,37 @@ def test_a_lost_answer_after_the_record_was_written_keeps_it(store, grade, monke
     assert grade(FakeModel([reply("l1")])) == [b"patch one"]
     assert choice(store)["fallback"] is False
 
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_begun_final_check_fixes_the_patch(store, grade, asked):  # noqa: F811
+    """Killed while the hidden check ran on l1, which neither the fixed rule nor this model would pick."""
+    if asked:  # an earlier pick was cut off, then a cap refused to ask again
+        store.begin("r", "director-pick", 0, "model", {"phase": "pick"}, reserve_micro_usd=5)
+    with pytest.raises(KeyboardInterrupt):
+        StubVerifier(store, verdict=KeyboardInterrupt()).final(b"patch one")
+    before, model = picks(store), FakeModel([reply("l0")])
+    assert grade(model, fence=store.take_over("r")) == [b"patch one"]
+    assert not model.calls and picks(store) == before
+
+
+def test_a_begun_final_check_of_an_unknown_patch_is_an_error(store, tmp_path):  # noqa: F811
+    for step in range(2):
+        lane(store, tmp_path, step, b"patch %d" % step)
+    with pytest.raises(KeyboardInterrupt):
+        StubVerifier(store, verdict=KeyboardInterrupt()).final(b"another")
+    model, verifier = FakeModel([reply("l0")]), StubVerifier(store)
+    assert grade_run(store, "r", verifier, fence=0, complete=model, work_root=tmp_path) == "error"
+    assert not model.calls and not picks(store) and not verifier.graded
+
+
+@pytest.mark.parametrize("answer", [reply("l1"), "no idea"])
+def test_a_fallback_is_recorded_before_grading(store, grade, monkeypatch, answer):  # noqa: F811
+    real, seen = StubVerifier.final, []
+
+    def final(self, patch):
+        seen.extend(e["state"] for e in picks(store))
+        return real(self, patch)
+
+    monkeypatch.setattr(StubVerifier, "final", final)
+    grade(FakeModel([answer]))
+    assert seen == ["done"]
