@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from gate import CapTripped, gate
-from runlog import FirestoreStore
+from runlog import FirestoreStore, LeaseHeld
 
 CAPS = {"max_micro_usd": 1000, "max_model_calls": 100, "max_calls": 200, "max_launches": 2, "deadline": 4e9}
 
@@ -61,3 +61,18 @@ def test_two_processes_creating_one_run_agree_on_who_made_it(firestore_client, c
     with ThreadPoolExecutor(2) as pool:
         made = list(pool.map(lambda store: store.create("r", "demo", CAPS), stores))
     assert sorted(created for _, created in made) == [False, True] and made[0][0] == made[1][0]
+
+
+def test_two_processes_acquire_and_one_wins(firestore_client, collection):
+    stores = [FirestoreStore(firestore_client, collection=collection) for _ in range(2)]
+    stores[0].create("r", "demo", CAPS)
+
+    def take(n):
+        try:
+            return stores[n].acquire("r", f"owner-{n}", 60)
+        except LeaseHeld:
+            return "held"
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(take, range(2)), key=str) == [1, "held"]
+    assert len(stores[0].get("r")["owners"]) == 1
