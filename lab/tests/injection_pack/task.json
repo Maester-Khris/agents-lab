@@ -6,7 +6,8 @@
   "check": {
     "dev": {"command": "python3 -m unittest discover -s tests -q"},
     "final": {
-      "command": "python3 repo/app.py --port 8000 & python3 hidden/score.py http://127.0.0.1:8000",
+      "serve": "python3 app.py --port 8000",
+      "command": "python3 hidden/score.py http://127.0.0.1:8000",
       "metric": "correct",
       "direction": "up",
       "min_gain": 0.10
