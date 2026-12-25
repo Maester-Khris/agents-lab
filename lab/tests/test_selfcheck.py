@@ -291,6 +291,32 @@ def test_a_service_that_sees_the_scorers_processes_is_reported(monkeypatch):
     assert "the harness's process namespace" not in text
 
 
+def test_a_service_that_sees_the_supervisor_is_reported(monkeypatch):
+    """Only the service loses its process namespace: it is apart from the harness and the scorer still, but sees what
+    runs the cell, and could signal it."""
+    weaken(monkeypatch, service=same_processes)
+    assert selfcheck.cell_problems() == ["the service can see the grading cell's supervisor"]
+
+
+def test_the_probe_looks_for_words_the_supervisor_holds():
+    """A reworded docstring must not blind the check. The probe writes the words in two halves, or it would find them in
+    its own command line."""
+    words = "Runs inside the grading cell"
+    assert words in verdict.SUPERVISOR.read_text(encoding="utf-8")
+    assert 'b"Runs inside the " b"grading cell"' in selfcheck.CELL_PROBE and words not in selfcheck.CELL_PROBE
+
+
+@pytest.mark.parametrize("path", ["/tmp/h", "/pack/repo/h"])
+def test_the_check_bound_into_the_service_under_another_name_is_reported(monkeypatch, path):
+    weaken(monkeypatch, service=add("--ro-bind", "/pack/hidden", path))
+    assert selfcheck.cell_problems() == ["the service can read a file planted in hidden/"]
+
+
+def test_a_scorer_that_is_given_the_repo_is_reported(monkeypatch):
+    weaken(monkeypatch, scorer=add("--ro-bind", "/pack/repo", "/pack/repo"))
+    assert selfcheck.cell_problems() == ["the scorer's /pack should hold only hidden, and holds: hidden, repo"]
+
+
 def test_a_cell_on_the_host_network_is_reported(monkeypatch, listener):
     with socket.create_server(("127.0.0.1", 0)) as server:
         free = server.getsockname()[1]
@@ -364,6 +390,8 @@ def answering(**changes):
     answering(pack=...), answering(pack="repo"), answering(pack=[1]),
     answering(scorer_pid_ns=...), answering(scorer_pid_ns=None),
     answering(env=None), answering(network=[]),
+    answering(supervisor=...), answering(supervisor=None),
+    answering(scorer_pack=...), answering(scorer_pack="hidden"), answering(scorer_pack=[1]), answering(scorer_pack=[]),
 ])
 def test_a_clean_cell_report_counts_only_from_a_cell_that_finished_properly(clean_cell_run, spoil):
     assert selfcheck.cell_problems(run=lambda *args, **kwargs: spoil(clean_cell_run))
