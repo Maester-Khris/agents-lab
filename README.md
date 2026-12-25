@@ -11,7 +11,21 @@ A **task pack** (`task.json` in a folder) describes the job:
 - a visible dev check and a hidden final check (command, metric, direction)
 - one to four lanes, each with a brief, and caps on time, runner requests and model calls
 
-The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the host, from the saved patch, in a sandbox without network. One limit: the candidate's code runs in the same sandbox as the hidden check, so hostile code could read the check or fake its output. A separate verifier is planned. The repo reaches the pod as a git bundle on a work branch with no remote, so nothing can be pushed. `SPEC.md` and `START.md`, the documents the agents read, are generated from the pack and never contain the final check's command.
+The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the host, from the saved patch, in a sandbox without network. The repo reaches the pod as a git bundle on a work branch with no remote, so nothing can be pushed. `SPEC.md` and `START.md`, the documents the agents read, are generated from the pack and never contain the final check's command.
+
+## Threat model
+
+Repo contents, model output and patches are not trusted. The hidden check, the verdict, the model key and the host are what is protected.
+
+- **While agents work** in a run of `lab/cloud/run_local.py`, locally or in the Cloud Run job, their commands run without the hidden check, without the host's environment and without network. A test plants instructions in a repo's README, has a scripted stand-in model follow them, and checks in the run log that each attempt failed. It does not show whether a real model would follow them. The test does not cover the minikube path, where an agent's pod can reach a short list of research hosts through a proxy.
+- **While a patch is graded**, its code shares the sandbox with the hidden check, so a hostile patch can read the check or fake its result. A test shows this.
+
+What this does not stop:
+
+- The repo's own tests run patched code, so a hostile patch can fool them, including the example's flush and restart tests.
+- The patched service sees every benchmark request and could treat them specially.
+- Nothing limits memory or process count.
+- A patch that tries to cheat, fails, and is really faster still passes.
 
 ## Layout
 
