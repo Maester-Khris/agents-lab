@@ -203,7 +203,7 @@ def _copy_goal_file(root: Path, spec: dict, dest_dir: Path) -> None:
 
 
 def public_files(pack: taskpack.TaskPack, out: str | Path) -> None:
-    """Write researchers' task.json (final command withheld, min_gain removed) and goal_file to out."""
+    """Write researchers' task.json (final command withheld, min_gain and serve removed) and goal_file to out."""
     out_dir = Path(out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -212,6 +212,7 @@ def public_files(pack: taskpack.TaskPack, out: str | Path) -> None:
 
     spec["check"]["final"]["command"] = taskpack.WITHHELD
     spec["check"]["final"].pop("min_gain", None)
+    spec["check"]["final"].pop("serve", None)
     (out_dir / "task.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
 
 

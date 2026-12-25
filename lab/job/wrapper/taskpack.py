@@ -32,6 +32,8 @@ class FinalCheck:
     direction: str
     # None means open research work: any improvement passes.
     min_gain: float | None = None
+    # Started next to the grader, which then measures it from outside.
+    serve: str | None = None
 
 
 @dataclass(frozen=True)
@@ -250,7 +252,7 @@ def _parse_check(raw: object) -> tuple[FinalCheck, DevCheck | None]:
     raw_final = raw.get("final")
     if not isinstance(raw_final, dict):
         raise TaskPackError("check.final is required and must be an object")
-    extra_final = set(raw_final) - {"command", "metric", "direction", "min_gain"}
+    extra_final = set(raw_final) - {"command", "metric", "direction", "min_gain", "serve"}
     if extra_final:
         raise TaskPackError(f"check.final has unknown field(s): {', '.join(sorted(extra_final))}")
     cmd = raw_final.get("command")
@@ -274,7 +276,10 @@ def _parse_check(raw: object) -> tuple[FinalCheck, DevCheck | None]:
         ):
             raise TaskPackError("check.final.min_gain must be a finite number >= 0")
         min_gain = float(raw_min_gain)
-    final_check = FinalCheck(command=cmd, metric=metric, direction=direction, min_gain=min_gain)
+    serve = raw_final.get("serve")
+    if "serve" in raw_final and (not isinstance(serve, str) or not serve.strip()):
+        raise TaskPackError("check.final.serve must be a non-empty string")
+    final_check = FinalCheck(command=cmd, metric=metric, direction=direction, min_gain=min_gain, serve=serve)
 
     dev_check: DevCheck | None = None
     if "dev" in raw:
