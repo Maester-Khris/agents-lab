@@ -182,7 +182,25 @@ check's answers scores 4 of 4 there; the unchanged code scores 1.
   saw its own folder and processes, and the one serving reached neither the internet nor the metadata address. The grading code
   and the new self-check have not run there.
 
-### Not fixed
-- The sandboxes share the host's kernel session keyring. On a developer machine, with a throwaway keyring, code in a
-  sandbox read a key, erased the keyring, and left a key that the next run read. This happened in the shared sandbox
-  and in the patched service's sandbox, and it is older than this change.
+### Kernel keyring, closed afterwards, 2026-12-25
+The sandboxes shared the host's kernel session keyring. On a developer machine, with a throwaway keyring, code in a
+sandbox read a key, erased the keyring, and left a key that the next run read, in the shared sandbox and in the patched
+service's. It was older than the change above.
+
+- A seccomp filter, given to bwrap, refuses `add_key`, `request_key` and `keyctl`. A new session keyring was not
+  enough: the user keyrings answer to ids of their own. Calls for another kind of machine, the 32-bit ones included,
+  are refused too, and a machine whose call numbers are not listed gets no sandbox.
+- The filter is inherited, so the one on the grading cell's outer sandbox also holds the service and the check.
+- `/proc/keys` is covered in every sandbox that runs the agents' commands or patched code. The outer one of the cell is
+  left as it was, or the two inside it could not mount a `/proc`. For the same reason a command in a sandbox can no
+  longer start a sandbox of its own with a new `/proc`.
+- The self-check now reports a sandbox that the kernel still answers, or that can open `/proc/keys`.
+- Tested on one x86_64 machine. Not checked in a Cloud Run job. The aarch64 numbers have never run.
+- Not covered: the minikube director's sandbox gets the filter but keeps `/proc/keys`, and has not been run with the
+  real CLI.
+
+### Also fixed, 2026-12-25
+- The minikube director read the pack's own `task.json`, with the final command, the bar and `serve`, and its notes
+  reach the researchers. It now gets the files the researchers get, and no other file of the pack folder.
+- A very deep folder tree ended grading with no verdict: `shutil.rmtree` and `shutil.copytree` recurse. Copies are now
+  deleted with `rm`, and a patch that nests more than 100 folders, or makes a path too long to read, fails.
