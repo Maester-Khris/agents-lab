@@ -177,9 +177,14 @@ def test_hidden_bench_measures_the_unchanged_service(built, fresh_repo):
 
 
 def serve_threaded(repo):
-    """The reference fix: serve requests on more than one thread."""
+    """The reference fix: serve requests on more than one thread, with room for every client to wait.
+
+    The default queue of 5 is under the benchmark's 8 clients: a dropped connection is retried a second later, which
+    now and then halved the measured throughput.
+    """
     app = repo / "app.py"
-    app.write_text(re.sub(r"\bHTTPServer\b", "ThreadingHTTPServer", app.read_text()))
+    text = re.sub(r"\bHTTPServer\b", "ThreadingHTTPServer", app.read_text())
+    app.write_text(text.replace("\ndef main(", "\nThreadingHTTPServer.request_queue_size = 64\n\n\ndef main("))
 
 
 def median_bench(built, repo, runs=3):
