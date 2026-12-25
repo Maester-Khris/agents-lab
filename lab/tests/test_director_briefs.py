@@ -400,3 +400,16 @@ def test_a_pack_brief_at_the_limit_is_shown_whole_and_rewritten(tmp_path, monkey
     monkeypatch.setitem(run.store._runs["r"]["run"]["task"]["lanes"][1], "brief", "x" * 4000)
     assert both(run) == list(NEW.values())
     assert json.loads(model.calls[0]["messages"][-1]["content"])["lanes"][1]["brief"] == "x" * 4000
+
+
+def test_a_slow_director_does_not_use_up_the_time_the_lanes_have(tmp_path):
+    """A second is left of the run: the call may take a part of it, and the lanes still start."""
+    now = [4599.0]  # the run's deadline is 4600
+
+    async def slow(*_):
+        await asyncio.sleep(0.5)
+        now[0] = 4601.0  # had the call been waited out, the deadline would be past
+        return {"content": reply(), "tool_calls": [], "usage": None, "finish_reason": "stop"}
+
+    run = make(tmp_path, slow, clock=lambda: now[0])
+    assert both(run) == PACK and "Timeout" in record(run)["response"]["reason"]
