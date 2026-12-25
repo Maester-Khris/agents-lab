@@ -2,7 +2,7 @@
 
 `dev` is a capped oracle over the visible check, so agents cannot tune against the grading side by submitting often.
 `final` answers once per run with pass or fail and nothing else; the numbers stay in the run log for the host.
-Known limit: the candidate's code shares the sandbox with the hidden check.
+Known limit: in a pack without `serve`, the candidate's code shares the sandbox with the hidden check.
 """
 import base64
 import hashlib
