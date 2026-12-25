@@ -17,7 +17,7 @@ from runlog import StaleWriter, StoreUnavailable
 BRIEFS = "director-briefs"
 BRIEF_SECONDS = 120
 BRIEF_CHARS = 2000  # each brief the model writes
-_TEXT_CHARS = 4000  # the goal, each of the pack's briefs
+_TEXT_CHARS = 4000  # the goal is cut to this; a longer pack brief is not rewritten at all
 _REASON_CHARS = 300
 _MONEY_PART = 10  # the call may take at most one part in this many of the run's money
 
@@ -34,7 +34,7 @@ def _cut(text: str, limit: int) -> str:
 
 
 def _messages(task: dict) -> list[dict]:
-    lanes = [{"name": lane["name"], "brief": _cut(lane["brief"], _TEXT_CHARS)} for lane in task["lanes"]]
+    lanes = [{"name": lane["name"], "brief": lane["brief"]} for lane in task["lanes"]]
     return [{"role": "system", "content": _PROMPT},
             {"role": "user", "content": json.dumps({"goal": _cut(task["goal"], _TEXT_CHARS), "lanes": lanes})}]
 
@@ -86,6 +86,9 @@ async def _write_briefs(store, run: dict, config, *, fence: int, admit) -> dict:
     if event is not None and event["state"] == "done" and event["kind"] == "tool":  # no call was made
         return event["response"]
     try:
+        for lane in task["lanes"]:  # the reply replaces the whole brief, so the director has to be shown all of it
+            if len(lane["brief"]) > _TEXT_CHARS:
+                raise ValueError(f"the pack's brief of {lane['name']} is over {_TEXT_CHARS} characters")
         names = [lane["name"] for lane in task["lanes"]]
         caller = Caller(run_id, BRIEFS, fence, Path(config.work_root).resolve() / run_id,
                         Model(**task["director_model"]), store, _sparing(admit, task), config.complete)
