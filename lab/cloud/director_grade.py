@@ -12,8 +12,9 @@ from pathlib import Path
 from contract import Model
 from gate import CapTripped
 from model_calls import Caller, logged_model_call
-from runlog import FINAL, Conflict, MemoryStore, StaleWriter
+from runlog import FINAL, Conflict, MemoryStore, StaleWriter, StoreUnavailable, _hash_request
 from verifier import DEV, VerifierError
+from verifier import FINAL as FINAL_CHECK
 
 PICK = "director-pick"
 PICK_SECONDS = 120  # the job outlives the run's deadline by 5 minutes, and the hidden check needs the rest
@@ -113,9 +114,15 @@ def _pick_event(store, run_id: str) -> dict | None:
 
 
 async def _pick_patch(store, run: dict, config, *, fence: int, admit) -> dict | None:
-    """The launch response of the patch to grade. The pick is recorded once, before the final check, and kept."""
+    """The launch response of the patch to grade. The pick is recorded once, before the final check, and kept.
+
+    None if there is no patch; empty if the final check began with one that no lane has.
+    """
     run_id, events = run["run_id"], store.events(run["run_id"])
     offered = _ranked(events)
+    begun = next((e for e in events if (e["node"], e["step"]) == (FINAL_CHECK, "final")), None)
+    if begun is not None:  # that patch may have met the hidden check: grade it or, if no lane has it, nothing
+        return next((r for r in offered if _hash_request({"patch": r["patch_sha256"]}) == begun["request_hash"]), {})
     if len(offered) < 2:
         return select_patch(events)
 
@@ -129,7 +136,7 @@ async def _pick_patch(store, run: dict, config, *, fence: int, admit) -> dict | 
             call = logged_model_call(caller, 0, "pick", _pick_messages(run["task"], offered, events), [],
                                      keep=lambda reply: _read_reply(reply["content"], offered))
             choice = await asyncio.wait_for(call, PICK_SECONDS)
-        except StaleWriter:
+        except (StaleWriter, StoreUnavailable):
             raise
         except Exception as err:  # whatever it was, the run still gets its grade
             event = _pick_event(store, run_id)

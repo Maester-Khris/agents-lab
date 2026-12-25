@@ -9,7 +9,7 @@ import verdict
 from contract import FakeModel, check_lane_log
 from researcher import run_lane
 from researcher_helpers import NODE, fake_runner, make_spec, run
-from runlog import Conflict
+from runlog import Conflict, StoreUnavailable
 from verifier import VerifierError
 
 CLONE = {"name": "clone", "args": {}}
@@ -98,6 +98,16 @@ def test_dev_check_trouble_is_an_infra_error_by_name_only(tmp_path, failure, err
     spec = make_spec(tmp_path, dev_check=dev)
     result = go(spec, ["p", CLONE, write(), SUBMIT, DEV])
     assert (result.outcome, result.error) == ("infra_error", error) and result.patch_bytes > 0
+
+
+def test_a_store_outage_inside_a_dev_check_leaves_the_lane(tmp_path):
+    def dev(patch):
+        raise StoreUnavailable("x")
+
+    spec = make_spec(tmp_path, dev_check=dev)
+    with pytest.raises(StoreUnavailable):
+        go(spec, ["p", CLONE, write(), SUBMIT, DEV])
+    assert events(spec)[-1]["state"] == "started"
 
 
 def test_a_different_request_on_replay_is_a_divergence(tmp_path):
