@@ -34,7 +34,7 @@ from director_adk import Director
 from director_start import DirectorConfig
 from models import DEFAULTS, Preset
 from researcher import run_lane
-from resume import Refused, check_replay, lock_folder, read_run_id, write_run_id
+from resume import Refused, check_pack, check_replay, lock_folder, read_run_id, write_run_id
 from runlog import FINAL, FirestoreStore, LeaseHeld, MemoryStore, StaleWriter, StoreUnavailable
 from verifier import Verifier
 
@@ -182,13 +182,14 @@ def _resume(argv: list[str], complete) -> Held:
                             Model(**task["director_model"]), task["token_ceiling"], out / "brief", work / "lanes",
                             complete=complete)
     _check_setup(out, [config.model, config.director_model])
+    check_pack(work)
     check_replay(store, run_id, harness, config.work_root)
     try:
         fence = store.acquire(run_id, owner, LEASE_SECONDS)
     except LeaseHeld as held:
         wait = min(max(held.expires_at - time.time(), 0), LEASE_SECONDS)
         print(f"waiting {wait:.0f} s for the last owner's lease to end", flush=True)
-        time.sleep(wait)
+        time.sleep(wait + 0.5)  # sleeping and the lease's end are timed by different clocks
         check_replay(store, run_id, harness, config.work_root)  # that owner may have gone further
         try:
             fence = store.acquire(run_id, owner, LEASE_SECONDS)
@@ -205,10 +206,12 @@ def _renew(held: Held, stop: threading.Event) -> None:
     while not stop.wait(RENEW_SECONDS):
         try:
             held.store.renew(held.run_id, held.owner, held.fence, LEASE_SECONDS)
-        except StoreUnavailable:
-            pass  # tried again next time; if the lease ends meanwhile, the fence still guards every write
         except StaleWriter:
             return  # the run finds out at its next write
+        except StoreUnavailable:
+            pass  # tried again next time; if the lease ends meanwhile, the fence still guards every write
+        except Exception as err:  # the thread must not die quietly; only the kind is shown, never its text
+            print(f"could not renew the lease ({type(err).__name__}); trying again", file=sys.stderr, flush=True)
 
 
 async def _drive(held: Held) -> str:

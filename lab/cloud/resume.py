@@ -65,9 +65,17 @@ def harness_hash() -> str:
     return hashlib.sha256(json.dumps([version("mcp"), files], sort_keys=True).encode()).hexdigest()
 
 
+def _pack_hash(pack: Path) -> str:
+    """The brief and the hidden check, by path and content; compiled files are not part of them."""
+    files = {p.relative_to(pack).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in pack.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
 def write_run_id(work, run_id: str) -> None:
-    """Note which run this folder holds, and the code it starts with. Call it before the run record is created."""
-    noted = {"run_id": run_id, "harness": harness_hash()}
+    """Note which run this folder holds, and the code and pack it starts with. Call it after the pack is split and
+    before the run record is created."""
+    noted = {"run_id": run_id, "harness": harness_hash(), "pack": _pack_hash(Path(work) / "pack")}
     (Path(work) / _RUN_ID).write_text(json.dumps(noted) + "\n", encoding="utf-8")
 
 
@@ -82,6 +90,16 @@ def read_run_id(work) -> tuple[str, str]:
     if not isinstance(run_id, str) or not isinstance(harness, str):
         raise Refused(f"cannot read the run id in {path}")
     return run_id, harness
+
+
+def check_pack(work) -> None:
+    """Refuse a pack that is not the one the run started with. A run that ends in `error` for it cannot go on."""
+    try:
+        same = json.loads((Path(work) / _RUN_ID).read_text(encoding="utf-8"))["pack"] == _pack_hash(Path(work) / "pack")
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise Refused(f"cannot check the pack of {work}: {type(err).__name__}") from err
+    if not same:
+        raise Refused(f"the pack changed since the run started: {Path(work) / 'pack'}")
 
 
 def check_replay(store, run_id: str, harness: str, work_root) -> None:
