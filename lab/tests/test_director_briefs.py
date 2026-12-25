@@ -8,7 +8,7 @@ import resume
 import run_local
 from contract import FakeModel, Model
 from researcher_common import InfraFailure
-from runlog import StaleWriter
+from runlog import StaleWriter, StoreUnavailable
 from test_cloud_end_to_end import lane_script
 from test_director_run import Lanes, Run
 from test_run_local import argv, pack, run_record
@@ -317,3 +317,66 @@ def test_a_resume_that_has_still_to_pick_checks_the_spilled_briefs(tmp_path):
     (run.config.work_root / "r" / record(run)["response"]["pointer"]).unlink()
     with pytest.raises(resume.Refused, match="director-briefs-0"):
         resume.check_replay(run.store, "r", resume.harness_hash(), run.config.work_root)
+
+
+def set_in_run(monkeypatch, run, part, key, value):
+    """Change what the stored run record says, for a limit or a text no pack here gives."""
+    monkeypatch.setitem(run.store._runs["r"]["run"][part], key, value)
+
+
+@pytest.mark.parametrize("cap", ["deadline", "max_calls"])
+def test_the_runs_own_gate_applies_to_the_briefs_call(tmp_path, monkeypatch, cap):
+    model = FakeModel([])
+    run = make(tmp_path, model)
+    set_in_run(monkeypatch, run, "caps", cap, 0)
+    assert run.step() == "out_of_budget"  # the launch after it is refused too
+    assert not model.calls and cap in record(run)["response"]["reason"] and run.store.totals("r")["model_calls"] == 0
+
+
+def test_the_money_check_counts_what_a_cut_off_call_already_spent(tmp_path, monkeypatch):
+    model = FakeModel([KeyboardInterrupt()])
+    run = make(tmp_path, model)
+    with pytest.raises(KeyboardInterrupt):
+        run.step()
+    once = run.store.totals("r")["spent_micro_usd"]
+    set_in_run(monkeypatch, run, "caps", "max_micro_usd", once * 15)  # a tenth holds one attempt, not two
+    assert both(run, run.store.take_over("r")) == PACK and len(model.calls) == 1
+    made = record(run)["response"]
+    assert made["fallback"] and "max_micro_usd" in made["reason"]
+    assert run.store.totals("r")["spent_micro_usd"] == once
+
+
+@pytest.mark.parametrize("write", ["begin", "finish"])
+def test_a_store_outage_is_raised_and_not_taken_for_a_failed_call(tmp_path, monkeypatch, write):
+    run = make(tmp_path, FakeModel([reply()]))
+    real = getattr(run.store, write)
+
+    def down(run_id, node, *args, **kwargs):
+        if node == "director-briefs":
+            monkeypatch.setattr(run.store, write, real)  # only once, so that a swallowed outage would go on
+            raise StoreUnavailable("down")
+        return real(run_id, node, *args, **kwargs)
+
+    monkeypatch.setattr(run.store, write, down)
+    with pytest.raises(StoreUnavailable):
+        run.step()
+    assert not run.launches() and not run.lanes.specs
+    assert [e["state"] for e in records(run)] == ([] if write == "begin" else ["started"])
+
+
+def test_a_long_goal_is_cut_before_it_is_sent(tmp_path, monkeypatch):
+    model = FakeModel([reply()])
+    run = make(tmp_path, model)
+    set_in_run(monkeypatch, run, "task", "goal", "g" * 5000)
+    run.step()
+    sent = json.loads(model.calls[0]["messages"][-1]["content"])["goal"]
+    assert sent == "g" * 4000 + "\n[cut: 1000 more characters]"
+    assert run.lanes.specs[0].goal == "g" * 5000  # the lanes still get all of it
+
+
+def test_a_recorded_call_is_read_back_after_the_deadline(tmp_path):
+    now = [1000.0]
+    run = make(tmp_path, FakeModel([reply(LARGE)]), clock=lambda: now[0])
+    run.step()
+    now[0] = 10**9
+    assert run.step() == "out_of_budget" and len(run.lanes.specs) == 1  # no more lanes, and the run is still graded
