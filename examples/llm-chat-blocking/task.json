@@ -5,7 +5,13 @@
   "protected": ["tests/", "llm_client.py", "scripts/"],
   "check": {
     "dev": {"command": "python -m unittest discover -s tests -q && python scripts/quick_load.py"},
-    "final": {"command": "python hidden/bench.py repo", "metric": "p95_ms", "direction": "down", "min_gain": 0.10}
+    "final": {
+      "serve": "CHAT_DATA_DIR=/tmp/data python app.py --port 8000",
+      "command": "python hidden/bench.py http://127.0.0.1:8000",
+      "metric": "p95_ms",
+      "direction": "down",
+      "min_gain": 0.10
+    }
   },
   "lanes": [
     {"name": "request-path", "brief": "Read how the service handles a request from start to finish and find what limits it. Change the service, not the tests."},
