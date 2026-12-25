@@ -1,6 +1,6 @@
 # agents-lab
 
-An application-agnostic harness for long-running research agents. Give it a repo and a goal. Agents work in a sandboxed local cluster (minikube); a check they are not shown grades the result.
+An application-agnostic harness for long-running research agents. Give it a repo and a goal. Agents work in a sandbox, in a local cluster (minikube) or in a Cloud Run job; a check they are not shown grades the result.
 
 ## How it works
 
@@ -20,7 +20,9 @@ The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the
 - `lab/job/wrapper/` task pack loader, hook, preflight, report gate, spec generator
 - `lab/job/pod/` rules and tools inside the pod
 - `lab/job/k8s/` cluster manifests, namespaced from the pack
-- `lab/cloud/` the director and the researchers, run locally in one process with `run_local.py` (needs `requirements.txt`): run record and event log (in memory), caps and admission gate, MCP server for the researcher's tools, researcher, verifier (capped dev check, pass or fail final verdict)
+- `lab/cloud/` the director and the researchers, run in one process with `run_local.py` (needs `requirements.txt`): run record and event log (in memory or Firestore), caps and admission gate, MCP server for the researcher's tools, researcher, verifier (capped dev check, pass or fail final verdict), and the container image and sandbox self-check of the Cloud Run job
+- `infra/` Terraform for the Cloud Run job, its identity, the run records and the model key's secret
+- `frontend/` a static site that shows one recorded run
 - `lab/tests/` test suite
 
 ## Tests
@@ -35,10 +37,14 @@ Some tests read an optional, untracked word list (`lab/tests/banned-words.local.
 
 The lab is tested, and the first example task pack is in (`examples/llm-chat-blocking`, an LLM chat service with a blocking-IO problem).
 
-The director and the researchers run locally through `lab/cloud/run_local.py`. On the example pack, with a free model, they reached a passing verdict. In the latest run (two lanes, 10 model calls each) p95 latency went from about 360 ms to 61 ms. These local runs execute the agents' commands in a bwrap sandbox without network, not in the minikube cluster, and it does not limit memory or process count.
+The director and the researchers run through `lab/cloud/run_local.py`, locally or as one Cloud Run job. The director follows fixed rules and calls no model. The researchers' model is chosen per run: an OpenRouter default, or your own OpenAI-compatible link, with a price ceiling per call. Both ways, the agents' commands run in a bwrap sandbox without network, which does not limit memory or process count.
+
+One run on Cloud Run has reached a verdict, `passed`, on the example pack: p95 latency went from 356 ms to 56 ms, in under 4 minutes, with 16 model calls and about 2 US cents of model spend. One of its two researchers submitted nothing, because its replies were cut at the output limit. Local runs with a free model have passed on the same pack. [docs/decisions.md](docs/decisions.md) has the details.
+
+To deploy it, see `infra/terraform.tfvars.example`. Executing the job starts a paid model run.
 
 A passing verdict proves only what the checks test. An earlier run passed while dropping the durability flush, so the example's tests now require a flush before each reply and counts kept across a restart.
 
-The run log is in memory, so a run cannot be resumed. Nothing is deployed.
+A killed run cannot be resumed, even with its log in Firestore: the lanes' files live on the machine that ran them. Only the example pack has been run.
 
-PLANNED: a persistent run log, running the verifier apart from the candidate's code, and a cloud deployment on Cloud Run with Terraform.
+PLANNED: running the candidate's code apart from the hidden check, in a sandbox with its own image and no identity; resuming a killed run; tracing; a budget halt; CI.

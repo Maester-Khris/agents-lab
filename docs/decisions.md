@@ -28,7 +28,7 @@ Decision: keep the spending gate in the code as the limit that acts before a cal
 
 ### Idle cost of Firestore
 Nothing at our size: one database per project has a free daily quota (1 GiB stored, 50,000 reads, 20,000 writes,
-20,000 deletes) ([pricing](https://cloud.google.com/firestore/pricing)). Not measured: no database has been created.
+20,000 deletes) ([pricing](https://cloud.google.com/firestore/pricing)). Not measured. A database exists since 2026-12-24.
 
 ### Default service account
 Turning on Compute Engine creates a default service account with the Editor role, and a job deployed without an
@@ -65,3 +65,39 @@ Decision (2026-12-24): bwrap carries the first cloud verdict; the Cloud Run sand
   its memory or process count; its dependencies are built into the job's image, one image per set.
 - Why the sandbox later: an image per task, the job's files out of reach and a memory hog contained, for the price of a
   new runner and a beta job setting.
+
+## First verdict on Cloud Run, 2026-12-24
+
+One run of the example pack (`examples/llm-chat-blocking`) as a Cloud Run job in us-central1. One run, one pack: it
+shows the path works end to end, not how often it passes.
+
+### What ran
+- Terraform (`infra/`) and an image built with Cloud Build: one job, 1 task, no retry, 2 CPU, 4 GiB.
+- The job's identity may keep run records and read one secret, the model key. The key's value is added by hand, so it
+  is not in the repository or the Terraform state.
+- Before any paid call: the sandbox self-check, then a grading rehearsal of a comment-only change with no model call.
+  Both ran as expected inside the job: the rehearsal's verdict was `fail` for no gain, and its patch was kept.
+- Researchers on `deepseek/deepseek-v4.1-flash-1214` through OpenRouter, capped at 0.10 and 0.40 USD per million
+  input and output tokens. The director calls no model.
+
+### Result
+- `passed`: p95 latency 356 ms before, 56 ms after (gain 0.84; 0.10 was needed). The patch keeps the flush to disk.
+- 3 minutes 47 seconds, 16 model calls, 0.023 USD of model spend counted at the price ceiling. Compute cost was not
+  measured.
+- Nothing shown to a researcher held the hidden check's own code. Checked by searching their records for its
+  distinctive lines.
+
+### What it showed that needs work
+- One of the two researchers submitted an empty patch: its replies were cut at the 4,000 output-token limit.
+- The graded patch also holds the other researcher's scratch benchmark and its output files.
+- Neither researcher used the capped dev check.
+- What stays on the job's disk is lost when the job ends, tool results over 8 KiB among them. The verdict, the event
+  log and the graded patch are in Firestore.
+
+### Decisions
+- Job timeout 65 minutes: the example pack allows itself 60, and a job killed first leaves the run with no verdict.
+- The whole run stays in one job. Splitting the director and the researchers is not needed for this.
+- Until the Cloud Run sandbox replaces bwrap, only bwrap keeps candidate code from the job's identity. That is
+  accepted until then. The decision above, a separate identity with no roles for candidate code, is not built yet.
+- Next for the director: choose which researcher's patch goes to the hidden check.
+
