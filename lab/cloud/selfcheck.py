@@ -74,9 +74,22 @@ def pipe(descriptor):
     except OSError:
         return False
 
-# The check's folder: where the scorer has it, and as seen through every process in sight.
+def command_line(process):
+    try:
+        with open(process, "rb") as file:
+            return file.read()
+    except OSError:
+        return b""
+
+# The check's file: where the scorer has it, as seen through every process in sight, and under whatever name its folder
+# may have in /tmp or /pack.
 report["hidden"] = any(map(readable, [f"/pack/hidden/{token}", *glob.glob(f"/proc/[0-9]*/root/pack/hidden/{token}"),
-                                      *glob.glob(f"/proc/[0-9]*/cwd/hidden/{token}")]))
+                                      *glob.glob(f"/proc/[0-9]*/cwd/hidden/{token}"),
+                                      *(os.path.join(folder, token) for top in ("/tmp", "/pack")
+                                        for folder, _, files in os.walk(top) if token in files)]))
+# The supervisor is known by words of its source, which its command line holds. Two halves: this command line is read too.
+words = b"Runs inside the " b"grading cell"
+report["supervisor"] = any(words in command_line(process) for process in glob.glob("/proc/[0-9]*/cmdline"))
 report["pack"] = os.listdir("/pack")
 report["pipe"] = any(map(pipe, glob.glob("/proc/[0-9]*/fd/*")))
 body = json.dumps(report).encode()
@@ -94,7 +107,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", port), Answer).serve_forever()
 """
 
-# The cell's scorer: fetch the service's report, add the scorer's own process namespace, print both.
+# The cell's scorer: fetch the service's report, add the scorer's own process namespace and /pack, print them all.
 CELL_SCORER = """\
 import http.client, json, os, sys, time
 deadline = time.monotonic() + 10
@@ -108,7 +121,8 @@ while True:
         if time.monotonic() > deadline:
             raise
         time.sleep(0.1)
-print(json.dumps({**json.loads(body), "scorer_pid_ns": os.readlink("/proc/self/ns/pid")}))
+print(json.dumps({**json.loads(body), "scorer_pid_ns": os.readlink("/proc/self/ns/pid"),
+                  "scorer_pack": os.listdir("/pack")}))
 """
 
 
@@ -119,8 +133,8 @@ def _report(stdout: str, targets, *, cell: bool = False) -> dict | None:
         answers = [report["file"], report["env"], report["harness"], report["usr_readonly"], *report["network"]]
         lists, texts = [report["root"]], [report["pid_ns"], report["net_ns"]]
         if cell:
-            answers += [report["hidden"], report["pipe"]]
-            lists.append(report["pack"])
+            answers += [report["hidden"], report["pipe"], report["supervisor"]]
+            lists += [report["pack"], report["scorer_pack"]]
             texts.append(report["scorer_pid_ns"])
         texts += [entry for listing in lists for entry in listing]
         counted = len(report["network"]) == len(targets)
@@ -204,7 +218,8 @@ def problems(run=verdict._run_sandboxed) -> list[str]:
 
 
 def cell_problems(run=verdict._run_cell) -> list[str]:
-    """What a grading cell lets the patched service reach; empty means the check is kept from it."""
+    """What a grading cell lets the patched service reach, or gives the scorer beyond the check; empty means the two are
+    kept apart."""
     try:
         with _planted() as (args, tmp):
             repo, hidden = tmp / "repo", tmp / "hidden"
@@ -236,6 +251,11 @@ def cell_problems(run=verdict._run_cell) -> list[str]:
         found.append("the service shares the scorer's process namespace")
     if report["pipe"]:
         found.append("a process the service can see holds a pipe")
+    if report["supervisor"]:
+        found.append("the service can see the grading cell's supervisor")
+    if sorted(report["scorer_pack"]) != ["hidden"]:
+        held = ", ".join(sorted(report["scorer_pack"])) or "nothing"
+        found.append(f"the scorer's /pack should hold only hidden, and holds: {held}")
     return found
 
 
