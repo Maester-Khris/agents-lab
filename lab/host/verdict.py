@@ -8,11 +8,13 @@ metrics reported by the agent.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import math
 import os
 import posixpath
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import stat
@@ -32,6 +34,8 @@ if _WRAPPER_DIR not in sys.path:
 import taskpack  # noqa: E402
 
 BWRAP = "bwrap"
+INNER_BWRAP = "/usr/bin/bwrap"  # as seen inside the cell, which holds only /usr
+SUPERVISOR = LAB / "host" / "grading_cell.py"  # its source is run inside the cell, so the cell binds nothing new
 # Bounds on untrusted runs: how much of each output stream is kept, and the largest file a run may write.
 OUTPUT_TAIL = 1_000_000
 # Candidate code chooses what a verdict quotes, and the verdict is stored: keep it small.
@@ -43,6 +47,15 @@ PYTHON_PATHS = ("/usr/bin/python3", "/usr/local/bin/python3")
 
 class SandboxUnavailableError(RuntimeError):
     """Raised when the bwrap sandbox cannot be started."""
+
+
+@dataclass(frozen=True)
+class CellRun:
+    code: int  # the scorer's exit code; -1 on timeout
+    stdout: str  # the scorer's
+    stderr: str
+    timed_out: bool
+    service_exit: int | None  # None: still running when the scorer ended, or timed out
 
 
 def _read_regular_no_follow(path_or_name: str | Path, *, dir_fd: int | None = None) -> bytes | None:
@@ -174,24 +187,18 @@ def off_limits(pack, path: str, *, existing: bool = False) -> bool:
     return False
 
 
-def _run_sandboxed(
-    command: str,
-    repo_dir: Path,
-    *,
-    timeout: float,
-    hidden_dir: Path | None = None,
-) -> tuple[int, str, str, bool]:
-    """Execute command inside a network-isolated bwrap sandbox.
+def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: str | None = None,
+                  share_net: bool = False) -> list[str]:
+    """The one list of what a sandbox may see: bwrap's arguments to run `command` with `sh -c`.
 
-    Known limit: the candidate's code shares the sandbox with the check, so hostile
-    code could read it or fake its output; a separate verifier closes that later.
+    `repo` and `hidden` are the sources of /pack/repo and /pack/hidden. `share_net` keeps the network of the sandbox
+    this one is started in, so it is for a sandbox inside another one only.
     """
-    # Read BWRAP at call time so tests can monkeypatch verdict.BWRAP.
-    chdir = "/pack" if hidden_dir is not None else "/pack/repo"
     python = next((p for p in PYTHON_PATHS if os.path.exists(p)), PYTHON_PATHS[0])
     cmd = [
-        shutil.which(BWRAP) or BWRAP,  # resolved here, because bwrap gets no PATH of its own
+        bwrap,
         "--unshare-all",
+        *(["--share-net"] if share_net else []),
         "--die-with-parent",
         "--new-session",
         "--clearenv",
@@ -206,17 +213,38 @@ def _run_sandboxed(
         "--symlink", python, "/tmp/bin/python",
         "--symlink", python, "/tmp/bin/python3",
         "--dir", "/pack",
-        "--bind", str(repo_dir.resolve()), "/pack/repo",
     ]
-    if hidden_dir is not None and hidden_dir.is_dir():
-        cmd.extend(["--ro-bind", str(hidden_dir.resolve()), "/pack/hidden"])
+    if repo is not None:
+        cmd.extend(["--bind", repo, "/pack/repo"])
+    if hidden is not None:
+        cmd.extend(["--ro-bind", hidden, "/pack/hidden"])
     cmd.extend([
-        "--chdir", chdir,
+        "--chdir", "/pack/repo" if hidden is None else "/pack",
         "--setenv", "HOME", "/tmp",
         "--setenv", "PATH", "/tmp/bin:/usr/bin:/bin",
         "/usr/bin/prlimit", f"--fsize={FILE_LIMIT}", "--",
         "/bin/sh", "-c", command,
     ])
+    return cmd
+
+
+def _run_sandboxed(
+    command: str,
+    repo_dir: Path,
+    *,
+    timeout: float,
+    hidden_dir: Path | None = None,
+) -> tuple[int, str, str, bool]:
+    """Execute command inside a network-isolated bwrap sandbox.
+
+    Known limit: with `hidden_dir`, patched code run here can read the check; `_run_cell` keeps them apart.
+    """
+    # Read BWRAP at call time so tests can monkeypatch verdict.BWRAP. It is resolved here, because bwrap gets no PATH
+    # of its own.
+    hidden = str(hidden_dir.resolve()) if hidden_dir is not None and hidden_dir.is_dir() else None
+    cmd = _sandbox_argv(command, bwrap=shutil.which(BWRAP) or BWRAP, repo=str(repo_dir.resolve()), hidden=hidden)
+    if hidden_dir is not None and hidden is None:
+        cmd[cmd.index("--chdir") + 1] = "/pack"  # naming a hidden folder has always meant starting in /pack
 
     # No input: the caller's stdin may be a protocol channel. Output goes through pipes, so the run cannot go back and
     # change what was already printed, and only the end of each stream is kept in memory.
@@ -264,6 +292,51 @@ def _run_sandboxed(
     if b'"exit-code"' not in status:
         raise SandboxUnavailableError(stderr.strip() or f"the sandbox did not run the command (exit {proc.returncode})")
     return proc.returncode, stdout, stderr, False
+
+
+def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeout: float) -> CellRun:
+    """Run `score` against `serve`, each in its own sandbox; the two share a loopback address and nothing else.
+
+    Both are started inside a third sandbox, the one `_run_sandboxed` makes, so that loopback leads nowhere else.
+    `serve` sees the repo and no check, `score` sees the check and no repo, and what `serve` prints is thrown away.
+    """
+    if not hidden_dir.is_dir():
+        raise SandboxUnavailableError(f"a served check needs a hidden folder, and {hidden_dir} is not one")
+    plan = json.dumps({
+        "serve": _sandbox_argv(serve, bwrap=INNER_BWRAP, repo="/pack/repo", share_net=True),
+        "score": _sandbox_argv(score, bwrap=INNER_BWRAP, hidden="/pack/hidden", share_net=True),
+    })
+    command = f"python3 -I -c {shlex.quote(SUPERVISOR.read_text(encoding='utf-8'))} {shlex.quote(plan)}"
+    code, stdout, stderr, timed_out = _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir)
+    if timed_out:
+        return CellRun(-1, "", "", True, None)
+
+    report = _cell_report(stdout)
+    if report is None:
+        raise SandboxUnavailableError(f"the grading cell gave no readable report: {stderr.strip() or f'exit {code}'}")
+    service, scorer = report
+    if not scorer["ran"]:
+        detail = scorer["stderr"].strip() or f"exit {scorer['exit']}"
+        raise SandboxUnavailableError(f"the scorer's sandbox did not start: {detail}")
+    if not service["ran"]:
+        raise SandboxUnavailableError(f"the service's sandbox did not start (exit {service['exit']})")
+    return CellRun(scorer["exit"], scorer["stdout"], scorer["stderr"], False, service["exit"])
+
+
+def _cell_report(stdout: str) -> tuple[dict, dict] | None:
+    """The supervisor's last line as (service, scorer), or None unless every field has the expected type."""
+    try:
+        report = json.loads(stdout.splitlines()[-1])
+        service, scorer = report["service"], report["scorer"]
+        service_exit = service["exit"]
+        fields = [(service["ran"], bool), (scorer["ran"], bool), (scorer["exit"], int),
+                  (scorer["stdout"], str), (scorer["stderr"], str)]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+    if service_exit is not None:
+        fields.append((service_exit, int))
+    # The exact type: True is an int to isinstance, and "no" is as true as True to an `if`.
+    return (service, scorer) if all(type(value) is kind for value, kind in fields) else None
 
 
 def _drain(stream, tail: bytearray) -> None:
