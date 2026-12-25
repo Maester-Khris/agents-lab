@@ -70,17 +70,17 @@ class World:
             assert result.summary.startswith("dev_check: passed"), result.summary
 
 
-@pytest.mark.parametrize("pick,by", [('{"lane": "beta", "reason": "bigger step"}', "model"), ("no idea", "fallback")])
+@pytest.mark.parametrize("pick,fallback", [('{"lane": "beta", "reason": "bigger step"}', False), ("no idea", True)])
 @pytest.mark.parametrize("values", [("50\n", "99\n"), ("99\n", "50\n")])
-def test_a_run_from_start_to_verdict(tmp_path, values, pick, by):
-    status = "passed" if values[by == "model"] == "50\n" else "failed"  # the fixed rule takes the first lane
+def test_a_run_from_start_to_verdict(tmp_path, values, pick, fallback):
+    status = "passed" if values[not fallback] == "50\n" else "failed"  # the fixed rule takes the first lane
     world = World(tmp_path, lane_script(values[0]) + lane_script(values[1]) + [pick])
     assert world.tick() == "running"
     assert world.tick() == status == world.store.get("r")["status"]
     world.check_lanes()
     assert [e["step"] for e in world.events("verifier-final")] == ["final", "patch"]
     assert len(world.events("verifier-dev")) == 2
-    assert [e["response"]["by"] for e in world.events("director-pick") if e["step"] == "choice"] == [by]
+    assert [e["response"]["fallback"] for e in world.events("director-pick")] == [fallback]
     totals = world.store.totals("r")
     assert totals["model_calls"] == len(world.model.calls) == 15 and 0 < totals["spent_micro_usd"] < 10**6
     shown = json.dumps(world.model.calls) + json.dumps(world.store.get("r")["task"])

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from contract import Model
+from gate import CapTripped
 from model_calls import Caller, logged_model_call
 from runlog import FINAL, Conflict, MemoryStore, StaleWriter
 from verifier import DEV, VerifierError
@@ -86,36 +87,56 @@ def _pick_messages(task: dict, offered: list[dict], events: list[dict]) -> list[
             {"role": "user", "content": json.dumps({"goal": _cut(task["goal"], _TEXT_CHARS), "lanes": lanes})}]
 
 
-def _parse_pick(content: str, offered: list[dict]) -> tuple[dict, str]:
-    reply = json.loads(content[content.find("{"):content.rfind("}") + 1])  # models like to wrap it in a code fence
-    for resp in offered:
-        if resp["lane_name"] == reply.get("lane"):
-            return resp, str(reply.get("reason", ""))
-    raise ValueError("the reply names no offered lane")
+def _choice(response: dict, reason: str, *, fallback: bool) -> dict:
+    return {"lane_id": response["lane_id"], "fallback": fallback, "reason": reason[:_REASON_CHARS]}
+
+
+def _fallback(offered: list[dict], err: Exception) -> dict:
+    return _choice(offered[0], f"{type(err).__name__}: {err}", fallback=True)
+
+
+def _read_reply(content: str, offered: list[dict]) -> dict:
+    try:
+        reply = json.loads(content[content.find("{"):content.rfind("}") + 1])  # models like to put it in a code fence
+        for resp in offered:
+            if resp["lane_name"] == reply.get("lane"):
+                return _choice(resp, str(reply.get("reason", "")), fallback=False)
+        raise ValueError("the reply names no offered lane")
+    except (ValueError, RecursionError) as err:
+        return _fallback(offered, err)
+
+
+def _pick_event(store, run_id: str) -> dict | None:
+    return next((e for e in store.events(run_id) if e["node"] == PICK), None)
 
 
 async def _pick_patch(store, run: dict, config, *, fence: int, admit) -> dict | None:
-    """The launch response of the patch to grade. A pick by the model or in its place is recorded once and kept."""
+    """The launch response of the patch to grade. The pick is recorded once, before the final check, and kept."""
     run_id, events = run["run_id"], store.events(run["run_id"])
     offered = _ranked(events)
     if len(offered) < 2:
         return select_patch(events)
 
-    # Not admitted by the gate: like the verifier's records it must be written also when a cap is reached.
-    event = store.begin(run_id, PICK, "choice", "tool", {"lanes": [r["lane_id"] for r in offered]}, fence=fence)
-    if event["state"] != "done":
+    event = _pick_event(store, run_id)
+    if event is not None and event["state"] == "done":
+        choice = event["response"]
+    else:
         try:
             model = Model(**run["task"]["director_model"])
             caller = Caller(run_id, PICK, fence, Path(config.work_root) / run_id, model, store, admit, config.complete)
-            reply = await logged_model_call(caller, 0, "pick", _pick_messages(run["task"], offered, events), [])
-            (picked, reason), by = _parse_pick(reply["content"], offered), "model"
+            choice = await logged_model_call(caller, 0, "pick", _pick_messages(run["task"], offered, events), [],
+                                             keep=lambda reply: _read_reply(reply["content"], offered))
         except StaleWriter:
             raise
         except Exception as err:  # whatever it was, the run still gets its grade
-            picked, reason, by = offered[0], f"{type(err).__name__}: {err}", "fallback"
-        event = store.finish(run_id, PICK, "choice",
-                             {"lane_id": picked["lane_id"], "by": by, "reason": reason[:_REASON_CHARS]}, fence=fence)
-    return next(r for r in offered if r["lane_id"] == event["response"]["lane_id"])
+            event = _pick_event(store, run_id)
+            if event is None and isinstance(err, CapTripped):
+                return offered[0]  # refused before any call: nothing to record
+            if event is None:
+                event = store.begin(run_id, PICK, 0, "model", {"phase": "pick", "called": False}, fence=fence)
+            choice = _fallback(offered, err)
+            store.finish(run_id, PICK, 0, choice, cost_micro_usd=event["attempt_micro_usd"], fence=fence)
+    return next(r for r in offered if r["lane_id"] == choice["lane_id"])
 
 
 async def grade_run(store: MemoryStore, run_id: str, verifier, config, *, fence: int, admit,

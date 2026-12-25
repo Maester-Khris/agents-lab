@@ -127,7 +127,9 @@ def litellm_complete(model: Model) -> Complete:
     return complete
 
 
-async def logged_model_call(spec: LaneSpec | Caller, step: int, phase: str, messages: list, tools: list) -> dict:
+async def logged_model_call(spec: LaneSpec | Caller, step: int, phase: str, messages: list, tools: list, *,
+                            keep: Callable[[dict], dict] = lambda response: response) -> dict:
+    """Return the model's response, or what `keep` makes of it, which is also what the log holds."""
     node = spec.node
     max_output_tokens = spec.model.max_output_tokens
     rates = {
@@ -176,6 +178,7 @@ async def logged_model_call(spec: LaneSpec | Caller, step: int, phase: str, mess
         response = {**response, "usage": None}
         cost = reserve
 
+    response = keep(response)
     spilled = spill_response(spec.lane_root, node, step, response)
     spec.store.finish(spec.run_id, node, step, spilled, cost_micro_usd=cost, fence=spec.fence)
     return response

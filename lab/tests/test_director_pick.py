@@ -28,19 +28,22 @@ def grade(store, tmp_path):  # noqa: F811
 
 
 def picks(store):  # noqa: F811
-    return {e["step"]: e for e in store.events("r") if e["node"] == "director-pick"}
+    return [e for e in store.events("r") if e["node"] == "director-pick"]
 
 
 def choice(store):  # noqa: F811
-    return picks(store)["choice"]["response"]
+    """The one record of the pick: finished, and before the final check began."""
+    (event,) = picks(store)
+    assert (event["step"], event["kind"], event["state"]) == (0, "model", "done")
+    assert all(e["seq"] > event["seq"] for e in store.events("r") if e["node"] == "verifier-final")
+    return event["response"]
 
 
 def test_the_model_picks_and_the_log_says_so(store, grade):  # noqa: F811
     dev(store, b"patch zero")
     assert grade(FakeModel([reply("l1")])) == [b"patch one"]
-    assert choice(store) == {"lane_id": "l1#1", "by": "model", "reason": "it is smaller"}
+    assert choice(store) == {"lane_id": "l1#1", "fallback": False, "reason": "it is smaller"}
     call = picks(store)[0]
-    assert (call["kind"], call["state"]) == ("model", "done")
     assert call["reserved_micro_usd"] > call["cost_micro_usd"] > 0 and store.totals("r")["model_calls"] == 1
 
 
@@ -77,7 +80,8 @@ def test_a_useless_reply_or_a_failed_call_falls_back(store, grade, answer):  # n
     dev(store, b"patch one")
     assert grade(FakeModel([answer])) == [b"patch one"]  # the fixed rule: it passed the dev check
     held = choice(store)
-    assert (held["lane_id"], held["by"]) == ("l1#1", "fallback") and held["reason"]
+    assert (held["lane_id"], held["fallback"]) == ("l1#1", True) and held["reason"]
+    assert store.totals("r")["spent_micro_usd"] > 0
     assert "provider text" not in json.dumps(store.events("r"))
 
 
@@ -86,7 +90,7 @@ def test_a_reached_cap_falls_back_without_a_call(store, grade, monkeypatch, cap)
     monkeypatch.setitem(store._runs["r"]["run"]["caps"], cap, 0)
     model = FakeModel([])
     assert grade(model) == [b"patch zero"] and not model.calls
-    assert choice(store)["by"] == "fallback" and cap in choice(store)["reason"]
+    assert not picks(store)
 
 
 @pytest.mark.parametrize("damage", ["missing", "changed"])
@@ -94,7 +98,8 @@ def test_an_unreadable_patch_falls_back_without_a_call(store, grade, tmp_path, d
     target = tmp_path / "1.patch"
     target.unlink() if damage == "missing" else target.write_bytes(b"other")
     model = FakeModel([])
-    assert grade(model) == [b"patch zero"] and not model.calls and choice(store)["by"] == "fallback"
+    assert grade(model) == [b"patch zero"] and not model.calls and choice(store)["fallback"]
+    assert store.totals("r")["spent_micro_usd"] == 0
 
 
 def test_what_is_sent_is_bounded(store, tmp_path):  # noqa: F811
@@ -112,13 +117,13 @@ def test_a_long_reason_is_cut(store, grade):  # noqa: F811
     assert len(choice(store)["reason"]) == 300
 
 
-def crash_after(store, monkeypatch, step):  # noqa: F811
-    """Die just after this director-pick step is recorded as finished."""
+def crash_after_the_pick(store, monkeypatch):  # noqa: F811
+    """Die just after the pick is recorded as finished."""
     real = store.finish
 
     def finish(run_id, node, at, *args, **kwargs):
         done = real(run_id, node, at, *args, **kwargs)
-        if (node, at) == ("director-pick", step):
+        if node == "director-pick":
             raise KeyboardInterrupt
         return done
 
@@ -126,24 +131,25 @@ def crash_after(store, monkeypatch, step):  # noqa: F811
     return lambda: monkeypatch.setattr(store, "finish", real)
 
 
-@pytest.mark.parametrize("step", [0, "choice"])
-def test_a_replay_keeps_the_pick_and_pays_once(store, grade, monkeypatch, step):  # noqa: F811
-    restore = crash_after(store, monkeypatch, step)
+@pytest.mark.parametrize("answer,patch", [(reply("l1"), b"patch one"), ("no idea", b"patch zero"),
+                                          (RuntimeError(), b"patch zero")])
+def test_a_replay_keeps_the_pick_and_pays_once(store, grade, monkeypatch, answer, patch):  # noqa: F811
+    restore = crash_after_the_pick(store, monkeypatch)
     with pytest.raises(KeyboardInterrupt):
-        grade(FakeModel([reply("l1")]))
+        grade(FakeModel([answer]))
     restore()
     again = FakeModel([])
-    assert grade(again, fence=store.take_over("r")) == [b"patch one"] and not again.calls
-    assert choice(store)["by"] == "model" and store.totals("r")["model_calls"] == 1
+    assert grade(again, fence=store.take_over("r")) == [patch] and not again.calls
+    assert choice(store)["fallback"] == (patch == b"patch zero") and store.totals("r")["model_calls"] == 1
 
 
-def test_a_recorded_fallback_is_kept_on_replay(store, grade, monkeypatch):  # noqa: F811
-    restore = crash_after(store, monkeypatch, "choice")
+def test_an_interrupted_pick_whose_files_are_gone_falls_back_and_stays_paid(store, grade, tmp_path):  # noqa: F811
     with pytest.raises(KeyboardInterrupt):
-        grade(FakeModel(["no idea"]))
-    restore()
-    again = FakeModel([])
-    assert grade(again) == [b"patch zero"] and not again.calls and choice(store)["by"] == "fallback"
+        grade(FakeModel([KeyboardInterrupt()]))
+    spent = store.totals("r")["spent_micro_usd"]
+    (tmp_path / "1.patch").unlink()
+    assert grade(FakeModel([])) == [b"patch zero"] and choice(store)["fallback"]
+    assert store.totals("r")["spent_micro_usd"] == spent > 0
 
 
 def test_a_stale_owner_raises_before_and_during_the_call(store, grade):  # noqa: F811
