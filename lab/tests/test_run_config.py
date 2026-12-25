@@ -89,7 +89,7 @@ def test_stage_hands_researchers_an_allowlist_of_the_pack(tmp_path):
     pack = make_pack(tmp_path / "pack")
     spec = json.loads((pack / "task.json").read_text())
     spec["check"]["final"] = {"command": "python hidden/bench.py", "metric": "p95_ms", "direction": "down",
-                              "min_gain": 0.4321}
+                              "min_gain": 0.4321, "serve": "python app.py --port 8123"}
     del spec["goal"]
     spec["goal_file"] = "GOAL.md"
     (pack / "task.json").write_text(json.dumps(spec))
@@ -110,7 +110,7 @@ def test_stage_hands_researchers_an_allowlist_of_the_pack(tmp_path):
     subprocess.run(["git", "clone", "-q", str(root / "job/ref/repo.bundle"), str(clone)], check=True)
     seen = [git(clone, "log", "--all", "-p")]
     seen += [p.read_text(errors="replace") for p in (root / "job").rglob("*") if p.is_file() and p.suffix != ".bundle"]
-    for secret in ("hidden/bench.py", "0.4321", "HIDDEN FINAL CHECK"):
+    for secret in ("hidden/bench.py", "0.4321", "--port 8123", "HIDDEN FINAL CHECK"):
         assert not any(secret in text for text in seen), secret
 
     (staged / "stale").write_text("x")

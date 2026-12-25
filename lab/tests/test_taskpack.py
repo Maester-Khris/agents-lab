@@ -72,6 +72,19 @@ def test_dev_check_is_optional_and_read(tmp_path):
     assert pack.check_dev.command == "python bench.py --quick"
 
 
+def test_the_final_check_may_name_a_service_to_start(tmp_path):
+    final = BASE["check"]["final"]
+    assert load(make(tmp_path)).check_final.serve is None
+    served = load(make(tmp_path, check={"final": {**final, "serve": "python app.py --port 8000"}}))
+    assert served.check_final.serve == "python app.py --port 8000"
+
+
+@pytest.mark.parametrize("serve", ["", "  ", 8000, None, ["python", "app.py"]])
+def test_a_bad_serve_command_is_refused(tmp_path, serve):
+    with pytest.raises(TaskPackError, match="check.final.serve must be"):
+        load(make(tmp_path, check={"final": {**BASE["check"]["final"], "serve": serve}}))
+
+
 def test_repo_needs_exactly_one_of_path_or_url_and_a_ref_for_url(tmp_path):
     with pytest.raises(TaskPackError, match="repo"):
         load(make(tmp_path, repo={"path": "r", "url": "https://example.invalid/r.git", "ref": "main"}))

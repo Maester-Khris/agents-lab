@@ -1,5 +1,6 @@
 """The host decides pass or fail from the saved patch and the hidden check, never from what the agent reports."""
 import json
+import shutil
 import subprocess
 from types import SimpleNamespace
 import sys
@@ -20,15 +21,49 @@ print("noise before the result")
 print(json.dumps({"ok": True, "score": float(pathlib.Path("repo/value.txt").read_text())}))
 """
 
+# The same number for a pack with `serve`: the repo's app answers with it, and the hidden scorer asks over loopback.
+SERVED = """import http.server, pathlib
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = pathlib.Path("value.txt").read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+http.server.HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+"""
+ASK = """import json, os, time, urllib.request
+
+assert not os.path.exists("repo"), "the scorer must not be where the patched code is"
+for _ in range(200):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8000/", timeout=30) as reply:
+            value = float(reply.read())
+        break
+    except OSError:
+        time.sleep(0.05)
+else:
+    raise SystemExit("the service never answered")
+print(json.dumps({"ok": True, "score": value}))
+"""
+
 
 class World:
-    def __init__(self, tmp_path, min_gain=0.10, direction="down", command="python hidden/score.py"):
+    def __init__(self, tmp_path, min_gain=0.10, direction="down", command="python hidden/score.py", serve=None):
         self.pack, self.results, self.ref = tmp_path / "pack", tmp_path / "job", tmp_path / "ref"
         (self.pack / "hidden").mkdir(parents=True)
         (self.pack / "hidden/score.py").write_text(SCORE)
+        (self.pack / "hidden/ask.py").write_text(ASK)
         self.repo = self.pack / "repo"
-        self.base = make_repo(self.repo, {"value.txt": "100\n", "tests/t.txt": "ok\n"})
+        self.base = make_repo(self.repo, {"value.txt": "100\n", "tests/t.txt": "ok\n", "app.py": SERVED})
         final = {"command": command, "metric": "score", "direction": direction}
+        if serve is not None:
+            final["serve"] = serve
         if min_gain is not None:
             final["min_gain"] = min_gain
         (self.pack / "task.json").write_text(json.dumps({
@@ -278,3 +313,175 @@ def test_no_process_in_the_sandbox_holds_the_host_environment(tmp_path, monkeypa
     _, out, err, _ = verdict._run_sandboxed("cat /proc/[0-9]*/environ | tr '\\0' '\\n'", tmp_path, timeout=30)
     assert "value-that-must-stay-out" not in out, "a command in the sandbox can read the host environment"
     assert "PATH=/tmp/bin" in out, err  # the command's own environment was read, so the search itself works
+
+
+def served(tmp_path, **kwargs):
+    return World(tmp_path, **{"serve": "python app.py", "command": "python hidden/ask.py", **kwargs})
+
+
+def test_a_served_pack_is_graded_from_outside(tmp_path):
+    world = served(tmp_path)
+    world.lane({"value.txt": "80\n"})
+    code, result = world.run()
+    assert code == 0, result
+    assert (result["baseline"], result["candidate"]) == (100, 80)
+    assert result["isolation"] == "separate"
+
+
+@pytest.mark.parametrize("value, code", [("80\n", 0), ("95\n", 1)])
+def test_the_verdict_says_when_the_check_shared_its_sandbox(tmp_path, value, code):
+    world = World(tmp_path)
+    world.lane({"value.txt": value})
+    got, result = world.run()
+    assert (got, result["isolation"]) == (code, "shared"), result
+
+
+@pytest.mark.parametrize("make, way", [(World, "shared"), (served, "separate")])
+@pytest.mark.parametrize("changes, command, verdict_str, says", [
+    ({"note.txt": "x\n"}, "exit 3", "error", "baseline final check failed"),
+    ({"value.txt": "not a number\n"}, None, "fail", "candidate final check failed"),
+    ({"note.txt": "x\n"}, """echo '{"ok": true, "score": 0}'""", "error", "baseline metric <= 0"),
+])
+def test_every_verdict_after_a_final_run_says_how_it_ran(tmp_path, make, way, changes, command, verdict_str, says):
+    world = make(tmp_path, **({"command": command} if command else {}))
+    world.lane(changes)
+    _, result = world.run()
+    assert result["verdict"] == verdict_str and says in result["reason"], result
+    assert result["isolation"] == way
+    assert "had stopped" not in result["reason"]  # the service, where there is one, was still serving
+
+
+@pytest.mark.parametrize("breaks_at, isolation", [(1, None), (2, "shared"), (3, "shared")])
+def test_a_sandbox_that_breaks_part_way_claims_only_what_ran(tmp_path, monkeypatch, breaks_at, isolation):
+    """Runs go base, candidate, base, candidate: the first, the second and the third one are broken here."""
+    real, finals = verdict._run_sandboxed, []
+
+    def flaky(command, repo_dir, **kwargs):
+        if command == "python hidden/score.py":
+            finals.append(command)
+            if len(finals) == breaks_at:
+                raise verdict.SandboxUnavailableError("gone")
+        return real(command, repo_dir, **kwargs)
+
+    monkeypatch.setattr(verdict, "_run_sandboxed", flaky)
+    world = World(tmp_path)
+    world.lane({"value.txt": "80\n"})
+    code, result = world.run()
+    assert (code, result["verdict"], result["reason"]) == (2, "error", "gone")
+    assert result["isolation"] == isolation
+
+
+@pytest.mark.parametrize("make", [World, served])
+@pytest.mark.parametrize("changes, says", [
+    ({"tests/t.txt": "changed\n"}, "protected"),
+    ({"logging.py": "x\n"}, "instead of the real code"),
+    ({"value.txt": None}, "dev check failed"),
+    (None, "missing or unreadable"),
+])
+def test_no_isolation_is_claimed_if_the_final_check_did_not_run(tmp_path, make, changes, says):
+    world = make(tmp_path)
+    if changes and changes.get("value.txt", "") is None:  # a patch that deletes it
+        folder = world.lane()
+        git(world.repo, "rm", "-q", "value.txt")
+        diff = subprocess.run(["git", "-C", str(world.repo), "diff", "--cached", "--binary", world.base],
+                              capture_output=True, check=True).stdout
+        (folder / "final.patch").write_bytes(diff)
+        git(world.repo, "reset", "-q", "--hard", world.base)
+    else:
+        world.lane(changes)
+    _, result = world.run()
+    assert result["verdict"] == "fail" and says in result["reason"], result
+    assert result["isolation"] is None
+
+
+def test_the_dev_grade_claims_no_isolation(tmp_path):
+    world = served(tmp_path)
+    patch = (world.lane({"value.txt": "80\n"}) / "final.patch").read_bytes()
+    result = verdict.grade(taskpack.load(world.pack), patch, world.ref / "repo.bundle", world.base,
+                           repeats=1, timeout=60, final=False)
+    assert result["verdict"] == "pass" and result["isolation"] is None
+
+
+def test_a_service_that_stops_fails_and_the_reason_says_so(tmp_path):
+    world = served(tmp_path)
+    world.lane({"app.py": "raise SystemExit(3)\n"})
+    code, result = world.run()
+    assert code == 1 and result["verdict"] == "fail", result
+    assert result["reason"].startswith("candidate final check failed (the service never answered)")
+    assert result["reason"].endswith("; the service had stopped (exit 3)")
+    assert result["isolation"] == "separate"
+
+
+@pytest.mark.parametrize("command, says", [
+    ("sleep 1; exit 1", "final check failed (exit 1)"),
+    ("sleep 1; echo nothing", "final check printed no usable result"),
+])
+def test_a_baseline_whose_service_stopped_is_an_error_that_says_so(tmp_path, command, says):
+    world = served(tmp_path, serve="exit 3", command=command)
+    world.lane({"value.txt": "80\n"})
+    code, result = world.run()
+    assert code == 2 and result["verdict"] == "error", result
+    assert says in result["reason"] and result["reason"].endswith("; the service had stopped (exit 3)")
+
+
+SILENT = """import socket, time
+server = socket.create_server(("127.0.0.1", 8000))
+time.sleep(600)
+"""
+TRICKLE = """import socket, time
+server = socket.create_server(("127.0.0.1", 8000))
+client, _ = server.accept()
+client.sendall(b"HTTP/1.1 200 OK\\r\\n\\r\\n")
+while True:
+    client.sendall(b"1")
+    time.sleep(0.2)
+"""
+
+
+@pytest.mark.parametrize("app", [SILENT, TRICKLE], ids=["never answers", "a byte at a time"])
+def test_a_service_that_never_finishes_its_answer_fails_in_time(tmp_path, app):
+    world = served(tmp_path)
+    world.lane({"app.py": app})
+    code, result = world.run("--timeout", "5", "--repeats", "1")
+    assert code == 1 and result["verdict"] == "fail", result
+    assert result["reason"] == "candidate final check timed out after 5.0s"
+    assert result["baseline"] is None and result["isolation"] == "separate"
+
+
+def test_a_served_pack_without_a_hidden_folder_is_an_error(tmp_path):
+    """The minikube path does not check for the folder, so grading has to."""
+    world = served(tmp_path)
+    world.lane({"value.txt": "80\n"})
+    shutil.rmtree(world.pack / "hidden")
+    code, result = world.run()
+    assert code == 2 and result["verdict"] == "error", result
+    assert str(world.pack / "hidden") in result["reason"]
+    assert result["isolation"] is None
+
+
+def test_a_served_pack_never_falls_back_to_the_shared_sandbox(tmp_path, monkeypatch):
+    # This scorer reads the repo's file itself, so in the shared sandbox it would give a number, and a pass.
+    world = served(tmp_path, command="python hidden/score.py")
+    world.lane({"value.txt": "80\n"})
+    monkeypatch.setattr(verdict, "INNER_BWRAP", "/usr/bin/false")
+    code, result = world.run()
+    assert code == 2 and result["verdict"] == "error", result
+    assert "sandbox did not start" in result["reason"] and result["isolation"] is None
+
+
+def test_a_cell_lost_on_the_candidate_run_is_an_error_not_a_shared_run(tmp_path, monkeypatch):
+    # The patched run is the one hostile code could upset. It must not be tried again beside the check.
+    world = served(tmp_path)
+    world.lane({"value.txt": "80\n"})
+    real, calls = verdict._run_cell, []
+
+    def lost_after_the_baseline(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == 2:
+            raise verdict.SandboxUnavailableError("gone")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(verdict, "_run_cell", lost_after_the_baseline)
+    code, result = world.run("--repeats", "1")
+    assert len(calls) == 2
+    assert (code, result["verdict"], result["reason"], result["isolation"]) == (2, "error", "gone", "separate"), result

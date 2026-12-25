@@ -153,3 +153,36 @@ A killed run can go on from its log, on the machine and in the folder it started
 - With the store unreachable, `resume` can take several minutes to give up, and prints nothing meanwhile.
 - If the call in flight had already changed files, the lane's checkout is rebuilt from the last checkpoint. Files the
   repository's ignore rules cover are not in it.
+
+## Grading apart from the patched code, 2026-12-25
+
+### The gap
+The final check ran in one sandbox with the patched code. In the injection test's own pack, a patch that reads the
+check's answers scores 4 of 4 there; the unchanged code scores 1.
+
+### Decisions
+- A pack may name a `serve` command. The patched service and the check then run in two sandboxes inside a third, and
+  talk over its loopback. The service gets the repo and no check, the check gets `hidden/` and no repo.
+- The outer one is the sandbox that existed already, and one function builds all three, so there is one list of what a
+  sandbox may see.
+- The check, not the harness, waits for the service, and has to treat its answers as untrusted; the example's does.
+  What the service prints is thrown away.
+- Packs without `serve` keep the old way, and the verdict says which was used. There is no silent fallback: where
+  bwrap cannot nest, a served pack ends in `error`, and the job's self-check fails before any model call.
+- The example's benchmark no longer runs the repo's tests: the dev check runs them first, in a sandbox without the
+  check.
+- Not chosen: a relay between two separate networks (more parts), and the Cloud Run sandbox (pre-release, cloud only).
+
+### Checked
+- Locally: the same test patch gains nothing when graded apart.
+- Locally, the example with a hand-written fix (a threaded server), three repeats, one run each way on one machine: p95 356 ms unchanged
+  and 55 ms fixed when graded apart, 355 ms and 54 ms the old way.
+- On Cloud Run, 2026-12-25: nesting only, and it holds. One execution of the job with the image it already had, no
+  model call. A script started a bwrap sandbox in the job and two more inside it. The two shared a loopback, each
+  saw its own folder and processes, and the one serving reached neither the internet nor the metadata address. The grading code
+  and the new self-check have not run there.
+
+### Not fixed
+- The sandboxes share the host's kernel session keyring. On a developer machine, with a throwaway keyring, code in a
+  sandbox read a key, erased the keyring, and left a key that the next run read. This happened in the shared sandbox
+  and in the patched service's sandbox, and it is older than this change.

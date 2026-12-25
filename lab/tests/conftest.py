@@ -11,6 +11,8 @@ sys.path[:0] = [str(LAB / "job" / "pod"), str(LAB / "host"), str(LAB / "job" / "
 
 import pytest
 
+collect_ignore = ["injection_pack"]  # a task pack: its tests belong to its own repo
+
 _PACK_GLOBALS = ("PACK", "LANES", "NAMESPACE", "MAX_RUNNER_REQUESTS", "MAX_CALLS_PER_RUN", "RUN_MINUTES",
                  "STATE_DIR", "COUNTER_FILE", "MASTER", "EXTRA", "PROMPT", "REVIEW_PROMPT")
 
