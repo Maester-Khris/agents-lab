@@ -29,6 +29,7 @@ _WRAPPER_DIR = str(LAB / "job" / "wrapper")
 if _WRAPPER_DIR not in sys.path:
     sys.path.insert(0, _WRAPPER_DIR)
 
+import brief  # noqa: E402
 import ledger  # noqa: E402
 import taskpack  # noqa: E402
 import verdict  # noqa: E402
@@ -117,9 +118,12 @@ def use_pack(pack_dir: str | Path, state_dir: str | Path | None = None) -> taskp
     STATE_DIR = Path(state_dir) if state_dir is not None else LAB / "host" / "lab-state" / pack.name
     COUNTER_FILE = STATE_DIR / "director-calls"
     MASTER = STATE_DIR / "ideas.jsonl"
-    # mountable_files() deliberately excludes hidden/ because hidden/ holds the
-    # host-only final check and grading assets that must never reach the model sandbox.
-    EXTRA = list(pack.mountable_files())
+    # The director's notes reach the researchers, so it gets their copy of the pack and nothing else: the pack's own
+    # task.json names the final check, and any other file beside it may too.
+    public = STATE_DIR / "public"
+    shutil.rmtree(public, ignore_errors=True)
+    brief.public_files(pack, public)
+    EXTRA = sorted(p for p in public.rglob("*") if p.is_file())
     PROMPT = build_prompt(pack)
     REVIEW_PROMPT = build_review_prompt(pack)
     return pack
