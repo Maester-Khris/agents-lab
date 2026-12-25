@@ -21,9 +21,10 @@ class DirectorConfig:
     brief_dir: Path
     work_root: Path
     complete: Complete | None = None
+    director_briefs: bool = False  # the director's model writes each lane's brief
 
 def task_record(pack, config) -> dict:
-    return {
+    record = {
         "name": pack.name,
         "goal": pack.goal,
         "protected": list(pack.protected),
@@ -34,6 +35,9 @@ def task_record(pack, config) -> dict:
         "director_model": dataclasses.asdict(config.director_model),
         "token_ceiling": config.token_ceiling,
     }
+    if config.director_briefs:  # only when on: the record of a run without it stays as it was
+        record["director_briefs"] = True
+    return record
 
 def compute_caps(pack, config, *, clock=time) -> dict:
     minutes = pack.caps.minutes

@@ -14,6 +14,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from contract import DIRECTOR, lane_node
+from director_briefs import BRIEFS
 
 _LAB = Path(__file__).resolve().parent.parent
 _HARNESS = ("cloud", "host", "job/wrapper")
@@ -124,6 +125,9 @@ def _replayed_files(run: dict, events: list[dict], run_root: Path) -> list[tuple
     launches = {e["step"]: e["response"] for e in done if e["node"] == DIRECTOR and e["kind"] == "launch"}
     # A lane that is done is not replayed. Its patch is read for the director's pick and for the final check.
     files = [(Path(r["patch_path"]), r["patch_sha256"]) for r in launches.values() if r["patch_bytes"] > 0]
+    if len(launches) < len(run["task"]["lanes"]):  # a lane still to run reads its brief from the director's record
+        files += [(run_root / "artifacts" / f"{BRIEFS}-{e['step']}", e["response"]["sha256"])
+                  for e in done if e["node"] == BRIEFS and "pointer" in e["response"]]
     for number, lane in enumerate(run["task"]["lanes"]):
         if number not in launches:
             node = lane_node(f"{lane['name']}#1")

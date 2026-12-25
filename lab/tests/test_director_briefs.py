@@ -6,7 +6,8 @@ import pytest
 
 import resume
 import run_local
-from contract import FakeModel
+from contract import FakeModel, Model
+from researcher_common import InfraFailure
 from runlog import StaleWriter
 from test_cloud_end_to_end import lane_script
 from test_director_run import Lanes, Run
@@ -14,6 +15,7 @@ from test_run_local import argv, pack, run_record
 
 PACK = ["Brief for the alpha lane.", "Brief for the beta lane."]
 NEW = {"alpha": "Cache the slow lookup.", "beta": "Measure before and after."}
+DIRECTOR = Model("openai/d", "http://y/v1", 500, 1_000_000, 2_000_000)  # prices at which a call costs something
 
 
 def reply(briefs=NEW):
@@ -23,7 +25,8 @@ def reply(briefs=NEW):
 def make(tmp_path, model, **over):
     """Two lanes, 10 model calls each, neither submitting, so the only director call is the one for the briefs."""
     lanes = Lanes(alpha=[{"patch": None}] * 2, beta=[{"patch": None}] * 2)
-    over = {"director_briefs": True, "max_model_calls": 30, "max_micro_usd": 10**6, "complete": model, **over}
+    over = {"director_briefs": True, "director_model": DIRECTOR, "max_model_calls": 30, "max_micro_usd": 10**6,
+            "complete": model, **over}
     return Run(tmp_path, lanes, **over)
 
 
@@ -100,7 +103,7 @@ def test_a_brief_at_the_limit_is_kept(tmp_path):
 
 @pytest.mark.parametrize("over,cap", [
     ({"max_model_calls": 21}, "max_model_calls"),  # two lanes of 10, the pick, and this call would make 22
-    ({"max_micro_usd": 1000}, "max_micro_usd"),  # the call could take more than a tenth of the money
+    ({"max_micro_usd": 10_000}, "max_micro_usd"),  # enough for the call, but it may take only a tenth
 ])
 def test_the_call_is_not_made_out_of_what_the_lanes_and_the_pick_need(tmp_path, over, cap):
     model = FakeModel([])
@@ -187,6 +190,30 @@ def test_a_large_record_is_spilled_read_back_and_checked_before_a_resume(tmp_pat
     assert run.step() == "failed" and [spec.lane_brief for spec in run.lanes.specs] == list(large.values())
     spilled.unlink()
     check()  # every lane is done, so no replay reads it
+
+
+def test_a_spilled_record_that_is_gone_stops_the_step_and_keeps_no_other_brief(tmp_path):
+    run = make(tmp_path, FakeModel([reply({"alpha": "é" * 1900, "beta": "ü" * 1900})]))
+    run.step()
+    (run.config.work_root / "r" / record(run)["response"]["pointer"]).unlink()
+    with pytest.raises(InfraFailure):
+        run.step()
+    assert len(run.lanes.specs) == 1
+
+
+def test_a_lost_answer_after_the_record_was_written_keeps_it(tmp_path, monkeypatch):
+    run = make(tmp_path, FakeModel([reply()]))
+    real = run.store.finish
+
+    def finish(run_id, node, *args, **kwargs):
+        written = real(run_id, node, *args, **kwargs)
+        if node == "director-briefs":
+            monkeypatch.setattr(run.store, "finish", real)
+            raise ConnectionError("the answer was lost")
+        return written
+
+    monkeypatch.setattr(run.store, "finish", finish)
+    assert both(run) == list(NEW.values()) and record(run)["response"]["fallback"] is False
 
 
 def test_the_flag_reaches_the_researcher(tmp_path):

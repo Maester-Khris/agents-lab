@@ -63,11 +63,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--out-usd-per-1m", type=float, help="the same for output tokens")
     parser.add_argument("--key-env", default="", help="name of the variable that holds the model key; the director "
                                                       "gets it only at the researchers' address")
-    parser.add_argument("--director-model", help="the model that picks the patch (default: your --model, or the "
-                                                 "director model in models.py)")
+    parser.add_argument("--director-model", help="the model that picks the patch, and writes the lane briefs if "
+                                                 "asked to (default: your --model, or the director model in models.py)")
     parser.add_argument("--director-base-url")
     parser.add_argument("--director-in-usd-per-1m", type=float)
     parser.add_argument("--director-out-usd-per-1m", type=float)
+    parser.add_argument("--director-briefs", action="store_true",
+                        help="the director's model writes each lane's brief from the goal before the first lane starts; "
+                             "if it cannot, the pack's briefs stay")
     for name, kind in (("max-output-tokens", int), ("max-usd", float), ("max-model-calls", int),
                        ("token-ceiling", int)):
         parser.add_argument(f"--{name}", type=kind, required=True)  # no defaults: each one bounds what a run can cost
@@ -134,7 +137,8 @@ def _start(argv: list[str], complete) -> Held:
     store = FirestoreStore() if kept else MemoryStore()
     model, director_model = _models(args)
     config = DirectorConfig(round(args.max_usd * 1e6), args.max_model_calls, model, director_model,
-                            args.token_ceiling, out / "brief", work / "lanes", complete=complete)
+                            args.token_ceiling, out / "brief", work / "lanes", complete=complete,
+                            director_briefs=args.director_briefs)
     lock_folder(work, new=True)
     brief.split(args.pack_dir, out)
     if kept:
