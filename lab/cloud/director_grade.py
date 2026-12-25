@@ -12,7 +12,7 @@ from pathlib import Path
 from contract import Model
 from gate import CapTripped
 from model_calls import Caller, logged_model_call
-from runlog import FINAL, Conflict, MemoryStore, StaleWriter
+from runlog import FINAL, Conflict, MemoryStore, StaleWriter, StoreUnavailable
 from verifier import DEV, VerifierError
 
 PICK = "director-pick"
@@ -129,7 +129,7 @@ async def _pick_patch(store, run: dict, config, *, fence: int, admit) -> dict | 
             call = logged_model_call(caller, 0, "pick", _pick_messages(run["task"], offered, events), [],
                                      keep=lambda reply: _read_reply(reply["content"], offered))
             choice = await asyncio.wait_for(call, PICK_SECONDS)
-        except StaleWriter:
+        except (StaleWriter, StoreUnavailable):
             raise
         except Exception as err:  # whatever it was, the run still gets its grade
             event = _pick_event(store, run_id)

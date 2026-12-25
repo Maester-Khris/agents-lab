@@ -3,6 +3,7 @@
 Each model and tool call is written before and after it runs, so a killed
 run can be replayed from the log without paying twice.
 """
+import contextlib
 import functools
 import hashlib
 import json
@@ -30,6 +31,10 @@ class LeaseHeld(Exception):
     def __init__(self, expires_at):
         super().__init__(f"the run is held until {expires_at}")
         self.expires_at = expires_at
+
+
+class StoreUnavailable(Exception):
+    """The store cannot be reached for now. It says nothing about the run, which stays as it is and can be resumed."""
 
 
 def _jcopy(value):
@@ -240,8 +245,10 @@ class FirestoreStore:
     """
 
     def __init__(self, client=None, *, collection="runs", clock=time.time, max_attempts=25):
-        from google.cloud import firestore  # here, so the in-memory default needs no cloud package
+        from google.api_core import exceptions  # here, so the in-memory default needs no cloud package
+        from google.cloud import firestore
 
+        self._outages = (exceptions.ServerError, exceptions.RetryError, exceptions.TooManyRequests, exceptions.Aborted)
         self._transactional = firestore.transactional
         self._client = client or firestore.Client()
         self._runs = self._client.collection(collection)
@@ -255,8 +262,21 @@ class FirestoreStore:
         simple = isinstance(run_id, str) and _SIMPLE_ID.fullmatch(run_id)
         return self._runs.document(f"id-{run_id}" if simple else f"h-{_hash_request(run_id)}")
 
+    @contextlib.contextmanager
+    def _reaching(self):
+        try:
+            yield
+        except self._outages as err:
+            raise StoreUnavailable(type(err).__name__) from err
+        except ValueError as err:
+            # The client raises this over the real error when a transaction cannot start or keeps being aborted.
+            hidden = err.__cause__ or err.__context__
+            if not isinstance(hidden, self._outages):
+                raise
+            raise StoreUnavailable(type(hidden).__name__) from err
+
     def _transact(self, work):
-        with self._lock:
+        with self._lock, self._reaching():
             return self._transactional(work)(self._client.transaction(max_attempts=self._max_attempts))
 
     @staticmethod
@@ -288,7 +308,8 @@ class FirestoreStore:
         return self._transact(work)
 
     def get(self, run_id):
-        return self._read(self._ref(run_id), run_id)[0]
+        with self._reaching():
+            return self._read(self._ref(run_id), run_id)[0]
 
     def set_status(self, run_id, status, *, fence=0):
         if status not in _STATUSES:
@@ -399,8 +420,10 @@ class FirestoreStore:
 
     def events(self, run_id):
         ref = self._ref(run_id)
-        self._read(ref, run_id)
-        return [_event(doc) for doc in ref.collection("events").order_by("seq").stream()]
+        with self._reaching():
+            self._read(ref, run_id)
+            return [_event(doc) for doc in ref.collection("events").order_by("seq").stream()]
 
     def totals(self, run_id):
-        return self._read(self._ref(run_id), run_id)[1]
+        with self._reaching():
+            return self._read(self._ref(run_id), run_id)[1]
