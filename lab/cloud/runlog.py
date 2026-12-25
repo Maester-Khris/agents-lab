@@ -246,9 +246,11 @@ class FirestoreStore:
 
     def __init__(self, client=None, *, collection="runs", clock=time.time, max_attempts=25):
         from google.api_core import exceptions  # here, so the in-memory default needs no cloud package
+        from google.auth.exceptions import TransportError
         from google.cloud import firestore
 
-        self._outages = (exceptions.ServerError, exceptions.RetryError, exceptions.TooManyRequests, exceptions.Aborted)
+        self._outages = (exceptions.ServerError, exceptions.RetryError, exceptions.TooManyRequests, exceptions.Aborted,
+                         ConnectionError, TransportError)  # the last two: the network dropped before an answer
         self._transactional = firestore.transactional
         self._client = client or firestore.Client()
         self._runs = self._client.collection(collection)
