@@ -317,3 +317,16 @@ def test_the_shared_sandbox_still_starts_where_it_did(tmp_path, hidden, started_
     code, out, err, _ = verdict._run_sandboxed("pwd", tmp_path / "repo", timeout=30,
                                                hidden_dir=tmp_path / hidden if hidden else None)
     assert (code, out) == (0, started_in + "\n"), err
+
+
+def test_a_service_sandbox_that_never_started_is_unavailable_not_a_fail(world, monkeypatch):
+    real = verdict._sandbox_argv
+
+    def broken_for_the_service(command, **kwargs):
+        if kwargs.get("repo") == "/pack/repo":
+            kwargs["bwrap"] = "/usr/bin/false"
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(verdict, "_sandbox_argv", broken_for_the_service)
+    with pytest.raises(verdict.SandboxUnavailableError, match="service's sandbox did not start"):
+        world.run(serve="sleep 60", score="sleep 0.5")
