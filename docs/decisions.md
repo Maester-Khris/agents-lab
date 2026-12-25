@@ -151,3 +151,5 @@ A killed run can go on from its log, on the machine and in the folder it started
 
 ### Known rough edge
 - With the store unreachable, `resume` can take several minutes to give up, and prints nothing meanwhile.
+- If the call in flight had already changed files, the lane's checkout is rebuilt from the last checkpoint. Files the
+  repository's ignore rules cover are not in it.
