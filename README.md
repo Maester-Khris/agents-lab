@@ -39,7 +39,7 @@ The lab is tested, and the first example task pack is in (`examples/llm-chat-blo
 
 The director and the researchers run through `lab/cloud/run_local.py`, locally or as one Cloud Run job. The director follows fixed rules and calls no model. The researchers' model is chosen per run: an OpenRouter default, or your own OpenAI-compatible link, with a price ceiling per call. Both ways, the agents' commands run in a bwrap sandbox without network, which does not limit memory or process count.
 
-One run on Cloud Run has reached a verdict, `passed`, on the example pack: p95 latency went from 356 ms to 56 ms, in under 4 minutes, with 16 model calls and about 2 US cents of model spend. One of its two researchers submitted nothing, because its replies were cut at the output limit. Local runs with a free model have passed on the same pack. [docs/decisions.md](docs/decisions.md) has the details.
+Two runs on Cloud Run have reached `passed` on the example pack. In the latest, both researchers returned a patch and the first one in order was graded: p95 latency went from 356 ms to 57 ms, in under 5 minutes, with 20 model calls and about 3 US cents of model spend. Neither researcher used the dev check. Local runs with a free model have passed on the same pack. [docs/decisions.md](docs/decisions.md) has the details.
 
 To deploy it, see `infra/terraform.tfvars.example`. Executing the job starts a paid model run.
 
@@ -47,4 +47,4 @@ A passing verdict proves only what the checks test. An earlier run passed while 
 
 A killed run cannot be resumed, even with its log in Firestore: the lanes' files live on the machine that ran them. Only the example pack has been run.
 
-PLANNED: running the candidate's code apart from the hidden check, in a sandbox with its own image and no identity; resuming a killed run; tracing; a budget halt; CI.
+PLANNED: the director choosing between the researchers' patches; running the candidate's code apart from the hidden check, in a sandbox with its own image and no identity; resuming a killed run; tracing; a budget halt; CI.

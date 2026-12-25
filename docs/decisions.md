@@ -101,3 +101,29 @@ shows the path works end to end, not how often it passes.
   accepted until then. The decision above, a separate identity with no roles for candidate code, is not built yet.
 - Next for the director: choose which researcher's patch goes to the hidden check.
 
+## Second run on Cloud Run, 2026-12-24
+
+The same pack and job, with an image that answers two problems of the first run. Still one pack, and two runs do not
+say how often it passes.
+
+### What changed
+- Researchers may write 16,000 output tokens in a reply, up from 4,000.
+- New files whose path starts with `scratch` are left out of a researcher's patch, and the researcher is told. A real
+  new file named that way would be left out too.
+- The sandbox self-check ran first and passed. The grading code had not changed, so there was no rehearsal.
+
+### Result
+- `passed`: p95 latency 356 ms before, 57 ms after (gain 0.84; 0.10 was needed). The patch changes only `app.py` and
+  keeps the flush to disk.
+- 4 minutes 53 seconds, 20 model calls, 0.029 USD of model spend counted at the price ceiling. Compute at list price
+  for that time is about 0.013 USD, within the monthly free tier; the bill itself was not checked.
+- Both researchers returned a patch. No reply was cut; two were over the old limit (5,577 and 7,458 tokens).
+- Seven scratch files were left out of the two patches.
+- The hidden check's distinctive lines are in none of the researchers' records. One long reply is held only as a file
+  in the job and was not searched.
+
+### What it showed that needs work
+- Neither researcher used the capped dev check, and both used all 10 of their model calls.
+- The graded patch was the request-path researcher's only because that lane is listed first. The other patch was never
+  graded, and only its hash is kept.
+
