@@ -392,3 +392,27 @@ def test_an_existing_file_named_like_a_protected_folder_can_still_change(tmp_pat
     w.write("tests.py", "v2\n")
     out = w.submit()
     assert (out["files"], out["left_out"]) == (["tests.py"], [])
+
+
+def test_submit_leaves_new_scratch_files_out_but_a_checkpoint_keeps_them(ws):
+    ws.write("src/app.py", "good\n")
+    ws.write("scratch_bench.py", "x = 1\n")
+    ws.run("echo 1 > scratch_before.json && mkdir scratch && echo x > scratch/notes && echo y > src/scratchpad.py")
+    result = ws.submit()
+    assert result["files"] == ["src/app.py", "src/scratchpad.py"]  # only a path that starts with scratch is scratch
+    assert result["left_out"] == ["scratch/notes", "scratch_before.json", "scratch_bench.py"]
+    assert b"scratch_bench" not in ws.patch.read_bytes()
+    saved = ws.snapshot()  # a resume must find the lane's own files again
+    assert b"scratch_bench.py" in saved and b"scratch/notes" in saved
+
+
+def test_a_file_named_scratch_that_the_repo_already_has_can_still_change(tmp_path):
+    from conftest import make_pack
+    pack = make_pack(tmp_path / "pack")
+    make_repo(pack / "repo", {"scratch.py": "v1\n"})
+    brief.split(pack, tmp_path / "out")
+    w = Workspace(tmp_path / "out" / "brief", tmp_path / "ws", runner=fake_runner)
+    w.clone()
+    w.write("scratch.py", "v2\n")
+    out = w.submit()
+    assert (out["files"], out["left_out"]) == (["scratch.py"], [])

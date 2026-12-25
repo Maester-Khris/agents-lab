@@ -215,3 +215,9 @@ def test_the_lane_patch_leaves_out_what_the_checkpoints_keep(tmp_path):
     patch = open(result.patch_path, "rb").read()
     assert b"src/app.py" in patch and b"tests/t.py" not in patch
     assert b"tests/t.py" in (spec.lane_root / "checkpoints" / "step-5.patch").read_bytes()
+
+
+def test_the_lane_is_told_that_scratch_files_stay_out_of_the_patch(tmp_path):
+    _, model, _ = lane(tmp_path, list(HAPPY))
+    assert "new files whose path starts with `scratch` are left out of your patch" in json.dumps(
+        model.calls[0]["messages"])
