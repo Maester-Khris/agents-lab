@@ -1,0 +1,206 @@
+"""The director's model writes each lane's brief from the goal; whatever goes wrong, the lanes keep the pack's."""
+import asyncio
+import json
+
+import pytest
+
+import resume
+import run_local
+from contract import FakeModel
+from runlog import StaleWriter
+from test_cloud_end_to_end import lane_script
+from test_director_run import Lanes, Run
+from test_run_local import argv, pack, run_record
+
+PACK = ["Brief for the alpha lane.", "Brief for the beta lane."]
+NEW = {"alpha": "Cache the slow lookup.", "beta": "Measure before and after."}
+
+
+def reply(briefs=NEW):
+    return json.dumps({"briefs": briefs})
+
+
+def make(tmp_path, model, **over):
+    """Two lanes, 10 model calls each, neither submitting, so the only director call is the one for the briefs."""
+    lanes = Lanes(alpha=[{"patch": None}] * 2, beta=[{"patch": None}] * 2)
+    over = {"director_briefs": True, "max_model_calls": 30, "max_micro_usd": 10**6, "complete": model, **over}
+    return Run(tmp_path, lanes, **over)
+
+
+def both(run, fence=0):
+    assert (run.step(fence), run.step(fence)) == ("running", "failed")
+    return [spec.lane_brief for spec in run.lanes.specs]
+
+
+def records(run):
+    return [e for e in run.store.events("r") if e["node"] == "director-briefs"]
+
+
+def record(run):
+    """The one record of the briefs: finished, and before the first launch."""
+    (event,) = records(run)
+    assert (event["step"], event["state"]) == (0, "done")
+    assert all(e["seq"] > event["seq"] for e in run.launches())
+    return event
+
+
+def test_the_lanes_get_the_briefs_of_one_call_made_before_the_first_launch(tmp_path):
+    model = FakeModel([reply()])
+    run = make(tmp_path, model)
+    assert both(run) == list(NEW.values()) and len(model.calls) == 1
+    made = record(run)
+    assert made["response"] == {"briefs": NEW, "fallback": False, "reason": ""}
+    assert made["reserved_micro_usd"] > made["cost_micro_usd"] > 0 and run.store.totals("r")["model_calls"] == 1
+
+
+def test_the_model_sees_the_goal_and_the_packs_lanes_and_nothing_else(tmp_path):
+    model = FakeModel([reply()])
+    make(tmp_path, model).step()
+    (call,) = model.calls
+    assert json.loads(call["messages"][-1]["content"]) == {
+        "goal": "Make the demo service faster.",
+        "lanes": [{"name": "alpha", "brief": PACK[0]}, {"name": "beta", "brief": PACK[1]}]}
+    sent = json.dumps(call)
+    assert not any(word in sent for word in ("p95_ms", "bench.py", "hidden", "HIDDEN")) and call["tools"] == []
+
+
+def test_without_the_flag_there_is_no_call_and_no_record(tmp_path):
+    model = FakeModel([])
+    run = Run(tmp_path, Lanes(alpha=[{"patch": None}], beta=[{"patch": None}]), complete=model)
+    assert both(run) == PACK and not model.calls and not records(run)
+    assert "director_briefs" not in run.store.get("r")["task"]
+
+
+def test_a_reply_in_a_code_fence_is_read(tmp_path):
+    assert both(make(tmp_path, FakeModel([f"```json\n{reply()}\n```"]))) == list(NEW.values())
+
+
+@pytest.mark.parametrize("answer", [
+    "", "no idea", "{}", '{"briefs": ', "[" * 100_000, reply(["alpha", "beta"]),
+    reply({"alpha": "new"}),  # incomplete
+    reply({**NEW, "gamma": "new"}),  # a lane the pack does not have
+    reply({**NEW, "beta": "  "}), reply({**NEW, "beta": 5}),
+    reply({**NEW, "beta": "x" * 2001}),
+    reply({**NEW, "beta": "\ud800"}),  # no provider can be sent this
+    RuntimeError("provider text"),
+])
+def test_a_useless_reply_or_a_failed_call_keeps_every_packs_brief(tmp_path, answer):
+    run = make(tmp_path, FakeModel([answer]))
+    assert both(run) == PACK
+    made = record(run)["response"]
+    assert made["fallback"] and made["reason"] and made["briefs"] == {}
+    assert run.store.totals("r")["spent_micro_usd"] > 0
+    assert "provider text" not in json.dumps(run.store.events("r"))
+
+
+def test_a_brief_at_the_limit_is_kept(tmp_path):
+    longest = {**NEW, "beta": "x" * 2000}
+    assert both(make(tmp_path, FakeModel([reply(longest)]))) == list(longest.values())
+
+
+@pytest.mark.parametrize("over,cap", [
+    ({"max_model_calls": 21}, "max_model_calls"),  # two lanes of 10, the pick, and this call would make 22
+    ({"max_micro_usd": 1000}, "max_micro_usd"),  # the call could take more than a tenth of the money
+])
+def test_the_call_is_not_made_out_of_what_the_lanes_and_the_pick_need(tmp_path, over, cap):
+    model = FakeModel([])
+    run = make(tmp_path, model, **over)
+    assert both(run) == PACK and not model.calls
+    made = record(run)["response"]
+    assert made["fallback"] and cap in made["reason"]
+    totals = run.store.totals("r")
+    assert (totals["model_calls"], totals["spent_micro_usd"]) == (0, 0)
+
+
+def test_with_room_for_the_lanes_and_the_pick_the_call_is_made(tmp_path):
+    assert both(make(tmp_path, FakeModel([reply()]), max_model_calls=22)) == list(NEW.values())
+
+
+def test_a_slow_call_is_given_up(tmp_path, monkeypatch):
+    import director_briefs
+    monkeypatch.setattr(director_briefs, "BRIEF_SECONDS", 0.05)
+
+    async def slow(*_):
+        await asyncio.sleep(2)
+
+    run = make(tmp_path, slow)
+    assert both(run) == PACK and "Timeout" in record(run)["response"]["reason"]
+    assert run.store.totals("r")["spent_micro_usd"] > 0  # the abandoned call stays counted
+
+
+@pytest.mark.parametrize("answer,briefs", [(reply(), list(NEW.values())), ("no idea", PACK)])
+def test_a_replay_keeps_the_record_and_pays_once(tmp_path, monkeypatch, answer, briefs):
+    model = FakeModel([answer])
+    run = make(tmp_path, model)
+    real = run.store.finish
+
+    def finish(run_id, node, *args, **kwargs):
+        done = real(run_id, node, *args, **kwargs)
+        if node == "director-briefs":
+            raise KeyboardInterrupt
+        return done
+
+    monkeypatch.setattr(run.store, "finish", finish)
+    with pytest.raises(KeyboardInterrupt):
+        run.step()
+    monkeypatch.setattr(run.store, "finish", real)
+    assert not run.launches()
+    assert both(run, run.store.take_over("r")) == briefs and len(model.calls) == 1
+    assert run.store.totals("r")["model_calls"] == 1
+
+
+def test_a_call_cut_off_is_made_again_and_both_are_counted(tmp_path):
+    model = FakeModel([KeyboardInterrupt(), reply()])
+    run = make(tmp_path, model)
+    with pytest.raises(KeyboardInterrupt):
+        run.step()
+    assert both(run, run.store.take_over("r")) == list(NEW.values())
+    assert record(run)["attempts"] == 2 and run.store.totals("r")["model_calls"] == 2
+
+
+def test_a_stale_owner_writes_no_record_and_launches_nothing(tmp_path):
+    async def lose_the_run(*_):
+        run.store.take_over("r")
+        return {"content": reply(), "tool_calls": [], "usage": None, "finish_reason": "stop"}
+
+    run = make(tmp_path, lose_the_run)
+    with pytest.raises(StaleWriter):
+        run.step()
+    assert records(run)[0]["state"] == "started" and not run.launches() and not run.lanes.specs
+
+
+def test_a_large_record_is_spilled_read_back_and_checked_before_a_resume(tmp_path):
+    large = {"alpha": "é" * 1900, "beta": "ü" * 1900}
+    run = make(tmp_path, FakeModel([reply(large)]))
+    assert run.step() == "running" and "pointer" in record(run)["response"]
+    spilled = run.config.work_root / "r" / record(run)["response"]["pointer"]
+
+    def check():
+        resume.check_replay(run.store, "r", resume.harness_hash(), run.config.work_root)
+
+    check()
+    whole = spilled.read_bytes()
+    spilled.write_bytes(whole + b" ")
+    with pytest.raises(resume.Refused, match="director-briefs-0 changed"):
+        check()
+    spilled.write_bytes(whole)
+    assert run.step() == "failed" and [spec.lane_brief for spec in run.lanes.specs] == list(large.values())
+    spilled.unlink()
+    check()  # every lane is done, so no replay reads it
+
+
+def test_the_flag_reaches_the_researcher(tmp_path):
+    work = tmp_path / "work"
+    model = FakeModel([reply({"alpha": "Lower it to 50."}), *lane_script("50\n")])
+    assert run_local.main([*argv(pack(tmp_path / "pack"), work), "--director-briefs"], complete=model) == 0
+    first_of_lane = json.dumps(model.calls[1]["messages"])
+    assert "Lower it to 50." in first_of_lane and "Try." not in first_of_lane
+    assert run_record(work)["task"]["director_briefs"] is True
+
+
+def test_without_the_flag_the_run_record_is_as_before(tmp_path):
+    work = tmp_path / "work"
+    assert run_local.main(argv(pack(tmp_path / "pack"), work), complete=FakeModel(lane_script("50\n"))) == 0
+    log = json.loads((work / "run.json").read_text())
+    assert "director_briefs" not in log["run"]["task"]
+    assert not [e for e in log["events"] if e["node"] == "director-briefs"]
