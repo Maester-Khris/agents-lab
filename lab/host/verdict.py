@@ -373,28 +373,34 @@ def _run_final_once(
     label: str,
     timeout: float,
 ) -> tuple[float | None, str]:
-    """Run check.final.command once on a fresh copy of src_repo inside the sandbox."""
+    """Run check.final.command once on a fresh copy of src_repo inside the sandbox.
+
+    With check.final.serve the command runs in the cell instead, apart from the service it measures.
+    """
     copy_dir = work_dir / label
     shutil.copytree(src_repo, copy_dir, symlinks=True)
     hidden_dir = pack.root / "hidden"
+    check, service_exit = pack.check_final, None
     try:
-        rc, stdout, stderr, timed_out = _run_sandboxed(
-            pack.check_final.command,
-            copy_dir,
-            timeout=timeout,
-            hidden_dir=hidden_dir,
-        )
+        if check.serve is None:
+            rc, stdout, stderr, timed_out = _run_sandboxed(check.command, copy_dir, timeout=timeout,
+                                                           hidden_dir=hidden_dir)
+        else:
+            run = _run_cell(check.serve, check.command, copy_dir, hidden_dir, timeout=timeout)
+            rc, stdout, stderr, timed_out = run.code, run.stdout, run.stderr, run.timed_out
+            service_exit = run.service_exit
     finally:
         shutil.rmtree(copy_dir, ignore_errors=True)
 
     if timed_out:
         return None, f"final check timed out after {timeout}s"
+    stopped = "" if service_exit is None else f"; the service had stopped (exit {service_exit})"
     if rc != 0:
         detail = stderr.strip().splitlines()[-1] if stderr.strip() else f"exit {rc}"
-        return None, f"final check failed ({detail})"
-    value = _parse_metric_output(stdout, pack.check_final.metric)
+        return None, f"final check failed ({detail}){stopped}"
+    value = _parse_metric_output(stdout, check.metric)
     if value is None:
-        return None, f"final check printed no usable result for metric {pack.check_final.metric!r}"
+        return None, f"final check printed no usable result for metric {check.metric!r}{stopped}"
     return value, ""
 
 
@@ -434,6 +440,7 @@ def _make_verdict(
     candidate: float | None = None,
     gain: float | None = None,
     changed: list[str] | None = None,
+    isolation: str | None = None,
 ) -> dict:
     return {
         "verdict": verdict,
@@ -443,6 +450,7 @@ def _make_verdict(
         "gain": gain,
         "min_gain": min_gain,
         "changed": [path[:PATH_LIMIT] for path in (changed or [])[:CHANGED_LIMIT]],
+        "isolation": isolation,  # "separate" or "shared": how the final check ran; None if it did not
     }
 
 
@@ -568,21 +576,24 @@ def grade(
 
         base_scores: list[float] = []
         cand_scores: list[float] = []
+        way = "shared" if pack.check_final.serve is None else "separate"
+        isolation = None  # claimed only once a final run has happened
         for idx in range(repeats):
             try:
                 b_val, b_err = _run_final_once(pack, base_repo, tmp_path, f"base-{idx}", timeout)
             except SandboxUnavailableError as err:
-                return _make_verdict("error", str(err), min_gain, changed=changed)
+                return _make_verdict("error", str(err), min_gain, changed=changed, isolation=isolation)
+            isolation = way
             if b_val is None:
-                return _make_verdict("error", f"baseline {b_err}", min_gain, changed=changed)
+                return _make_verdict("error", f"baseline {b_err}", min_gain, changed=changed, isolation=isolation)
             base_scores.append(b_val)
 
             try:
                 c_val, c_err = _run_final_once(pack, cand_repo, tmp_path, f"cand-{idx}", timeout)
             except SandboxUnavailableError as err:
-                return _make_verdict("error", str(err), min_gain, changed=changed)
+                return _make_verdict("error", str(err), min_gain, changed=changed, isolation=isolation)
             if c_val is None:
-                return _make_verdict("fail", f"candidate {c_err}", min_gain, changed=changed)
+                return _make_verdict("fail", f"candidate {c_err}", min_gain, changed=changed, isolation=isolation)
             cand_scores.append(c_val)
 
     base_med = float(statistics.median(base_scores))
@@ -596,6 +607,7 @@ def grade(
             candidate=cand_med,
             gain=None,
             changed=changed,
+            isolation=isolation,
         )
 
     if pack.check_final.direction == "down":
@@ -620,6 +632,7 @@ def grade(
         candidate=cand_med,
         gain=gain,
         changed=changed,
+        isolation=isolation,
     )
 
 
