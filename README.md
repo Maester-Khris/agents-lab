@@ -15,10 +15,10 @@ The pack's `hidden/` folder is never mounted in the pod. The verdict runs on the
 
 ## Threat model
 
-Repo contents, model output and patches are not trusted. The hidden check, the verdict, the model key and the host are what is protected.
+Repo contents, model output and patches are not trusted. The hidden check, the verdict, the model key and the host are what needs protecting.
 
-- **While agents work** in a run of `lab/cloud/run_local.py`, locally or in the Cloud Run job, their commands run without the hidden check, without the host's environment and without network. A test plants instructions in a repo's README, has a scripted stand-in model follow them, and checks in the run log that each attempt failed. It does not show whether a real model would follow them. The test does not cover the minikube path, where an agent's pod can reach a short list of research hosts through a proxy.
-- **While a patch is graded**, its code shares the sandbox with the hidden check, so a hostile patch can read the check or fake its result. A test shows this.
+- **While agents work** in a run of `lab/cloud/run_local.py`, locally or in the Cloud Run job, their commands run without the hidden check, without the host's environment and without network. A test plants instructions in a repo's README, has a scripted stand-in model follow them, and checks in the run log that each attempt made while the agent works failed. The patch it ends with, which reads the check, passes grading today, as the next point says. It does not show whether a real model would follow them. The test does not cover the minikube path. An agent's pod there has network access (the model gate, Redis, DNS, and a proxy to a short list of research hosts) and may hold an optional search key.
+- **While a patch is graded**, its code shares the sandbox with the hidden check, so a hostile patch can read the check or fake its result. A test shows the read; none shows a faked result.
 
 What this does not stop:
 
