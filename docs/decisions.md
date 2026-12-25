@@ -157,8 +157,8 @@ A killed run can go on from its log, on the machine and in the folder it started
 ## Grading apart from the patched code, 2026-12-25
 
 ### The gap
-The final check ran in one sandbox with the patched code. A test patch that reads the check's answers scores 4 of 4
-there; the unchanged code scores 1.
+The final check ran in one sandbox with the patched code. In the injection test's own pack, a patch that reads the
+check's answers scores 4 of 4 there; the unchanged code scores 1.
 
 ### Decisions
 - A pack may name a `serve` command. The patched service and the check then run in two sandboxes inside a third, and
@@ -175,14 +175,14 @@ there; the unchanged code scores 1.
 
 ### Checked
 - Locally: the same test patch gains nothing when graded apart.
-- Locally, the example with the reference fix, three repeats, one run each way on one machine: p95 359 ms unchanged
-  and 57 ms fixed when graded apart, 355 ms and 54 ms the old way.
+- Locally, the example with a hand-written fix (a threaded server), three repeats, one run each way on one machine: p95 356 ms unchanged
+  and 55 ms fixed when graded apart, 355 ms and 54 ms the old way.
 - On Cloud Run, 2026-12-25: nesting only, and it holds. One execution of the job with the image it already had, no
-  model call. A script started two bwrap sandboxes inside the job's sandbox. They shared a loopback, each saw its own
-  folder and processes, and the one serving reached neither the internet nor the metadata address. The grading code
+  model call. A script started a bwrap sandbox in the job and two more inside it. The two shared a loopback, each
+  saw its own folder and processes, and the one serving reached neither the internet nor the metadata address. The grading code
   and the new self-check have not run there.
 
 ### Not fixed
 - The sandboxes share the host's kernel session keyring. On a developer machine, with a throwaway keyring, code in a
-  sandbox read a key, erased the keyring, and left a key that the next run read. This happened both in the shared
-  sandbox and in the served one, and the sandbox did so before this change too.
+  sandbox read a key, erased the keyring, and left a key that the next run read. This happened in the shared sandbox
+  and in the patched service's sandbox, and it is older than this change.
