@@ -701,3 +701,29 @@ def test_a_patch_refused_before_any_run_names_no_sandbox(tmp_path):
 def test_bwrap_is_the_default_interface(tmp_path):
     bwrap = verdict.Bwrap()
     assert (bwrap.kind, bwrap.cell_kind, bwrap.scratch) == ("bwrap", "bwrap", None)
+
+
+def test_a_full_disk_while_applying_is_an_error_not_a_fail(tmp_path, monkeypatch):
+    """The copies may sit on a volume the lanes also fill: that must not turn an honest patch into a fail."""
+    world = World(tmp_path)
+    world.lane({"value.txt": "50\n"})
+    real = verdict._git
+
+    def full(args, *, cwd=None):
+        if args[0] == "apply":
+            err = b"error: unable to write file 'value.txt' mode 100644: No space left on device\n"
+            return subprocess.CompletedProcess(args, 1, b"", err)
+        return real(args, cwd=cwd)
+
+    monkeypatch.setattr(verdict, "_git", full)
+    code, result = world.run()
+    assert code != 0 and result["verdict"] == "error" and "No space left" in result["reason"]
+
+
+def test_git_messages_stay_in_english(monkeypatch):
+    """The full-disk rule reads git's own words."""
+    monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
+    seen = {}
+    monkeypatch.setattr(verdict.subprocess, "run", lambda cmd, env, **kw: seen.update(env))
+    verdict._git(["version"])
+    assert seen["LC_ALL"] == "C"
