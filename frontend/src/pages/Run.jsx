@@ -149,7 +149,7 @@ function DirectorLog() {
           Verdict: {verdictWord ?? 'none recorded'}
         </DirectorRow>
       </ul>
-      <p className="muted small">The director calls no model yet.</p>
+      <p className="muted small">The director called no model in this run.</p>
     </section>
   );
 }
