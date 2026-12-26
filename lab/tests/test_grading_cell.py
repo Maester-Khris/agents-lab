@@ -4,6 +4,7 @@ The service stands for hostile patched code, so most tests here are it looking f
 """
 import json
 import os
+import shlex
 import socket
 import threading
 import time
@@ -330,3 +331,51 @@ def test_a_service_sandbox_that_never_started_is_unavailable_not_a_fail(world, m
     monkeypatch.setattr(verdict, "_sandbox_argv", broken_for_the_service)
     with pytest.raises(verdict.SandboxUnavailableError, match="service's sandbox did not start"):
         world.run(serve="sleep 60", score="sleep 0.5")
+
+
+def _plan(command: str) -> dict:
+    """The two inner sandboxes a supervisor command starts."""
+    python, isolated, flag, source, plan = shlex.split(command)
+    assert (python, isolated, flag, source) == ("python3", "-I", "-c", verdict.SUPERVISOR.read_text("utf-8"))
+    return json.loads(plan)
+
+
+def _inner(command: str, mount: list[str], started_in: str, *, keys: list[str]) -> list[str]:
+    """One inner sandbox's arguments, written out in full."""
+    python = next((p for p in verdict.PYTHON_PATHS if os.path.exists(p)), verdict.PYTHON_PATHS[0])
+    return ["/usr/bin/bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--clearenv",
+            "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+            "--symlink", "usr/lib64", "/lib64", "--proc", "/proc", *keys, "--dev", "/dev", "--tmpfs", "/tmp",
+            "--dir", "/tmp/bin", "--symlink", python, "/tmp/bin/python", "--symlink", python, "/tmp/bin/python3",
+            "--dir", "/pack", *mount, "--chdir", started_in, "--setenv", "HOME", "/tmp",
+            "--setenv", "PATH", "/tmp/bin:/usr/bin:/bin",
+            "/usr/bin/prlimit", "--fsize=268435456", "--", "/bin/sh", "-c", command]
+
+
+REPO = ["--bind", "/pack/repo", "/pack/repo"]
+HIDDEN = ["--ro-bind", "/pack/hidden", "/pack/hidden"]
+NO_KEY_LIST = ["--ro-bind", "/dev/null", "/proc/keys"]
+
+
+@pytest.mark.parametrize("has_key_list", [True, False])
+def test_the_supervisor_command_covers_the_key_list_unless_told_not_to(monkeypatch, has_key_list):
+    real = os.path.exists
+    monkeypatch.setattr(verdict.os.path, "exists", lambda p: has_key_list if p == "/proc/keys" else real(p))
+    keys = NO_KEY_LIST if has_key_list else []
+    assert _plan(verdict._cell_command("serve it", "score it")) == {
+        "serve": _inner("serve it", REPO, "/pack/repo", keys=keys),
+        "score": _inner("score it", HIDDEN, "/pack", keys=keys),
+    }
+    # A sandbox whose key list cannot be opened has nothing to cover, whatever this machine has.
+    assert _plan(verdict._cell_command("serve it", "score it", cover_keys=False)) == {
+        "serve": _inner("serve it", REPO, "/pack/repo", keys=[]),
+        "score": _inner("score it", HIDDEN, "/pack", keys=[]),
+    }
+
+
+def test_a_report_is_read_from_what_the_supervisor_command_printed():
+    assert verdict._read_cell(0, "noise\n" + json.dumps(GOOD) + "\n", "", False) == verdict.CellRun(
+        0, "out", "err", False, None)
+    assert verdict._read_cell(-1, "half a rep", "late", True) == verdict.CellRun(-1, "", "", True, None)
+    with pytest.raises(verdict.SandboxUnavailableError, match="it broke"):
+        verdict._read_cell(1, "", "it broke", False)
