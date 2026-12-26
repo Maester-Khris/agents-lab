@@ -206,3 +206,15 @@ service's. It was older than the change above.
   deleted with `rm`, and a patch that nests more than 100 folders, or makes a folder path over 2048 bytes, fails.
 - Output or a log line that is too deeply nested, or holds a number too long or too big to read, also ended grading
   with no verdict. It now counts as unreadable.
+
+## The director writes the lane briefs, 2026-12-25
+
+Off by default, turned on with `--director-briefs`.
+
+- One recorded call before the first lane, given only the goal and the pack's lane names and briefs. Only the brief
+  text changes; names, count and caps stay the pack's. The patch pick judges against the briefs the lanes got.
+- Any failure keeps every pack brief, so a run is never stopped by it. It may not take model calls the lanes or the
+  pick could need, nor more than a tenth of the money cap, and it waits at most a tenth of the time left.
+- Open: no money is set aside for the lanes after it, the Cloud Run job passes no such flag, the public export still
+  shows the pack's briefs, and no real model has seen the prompt.
+- Tested with a fake model only.
