@@ -27,6 +27,7 @@ Repo contents, model output and patches are not trusted. The aim is to protect t
 What this does not stop:
 
 - A pack without `serve` runs the patched code in one sandbox with the hidden check, which it can read and so pass without being better. A test shows this. The verdict records `"isolation": "shared"`.
+- Only bwrap separates candidate code from the job's identity and model key, which are in the same container. Google does not document bwrap as supported in a Cloud Run job.
 - The sandbox of the minikube director's CLI gets the same keyring filter, but its `/proc/keys` is not covered, so that CLI can still read the names of keys on the host, though not what they hold. The filter has not been tried with the real CLI.
 - The repo's own tests run patched code, so a hostile patch can fool them, including the example's flush and restart tests.
 - The patched service sees every benchmark request and could treat them specially.
