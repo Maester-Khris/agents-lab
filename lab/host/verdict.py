@@ -182,6 +182,7 @@ def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
     env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["LC_ALL"] = "C"
     cmd = ["git"]
     if cwd is not None:
         cmd.extend(["-C", str(cwd)])
@@ -646,7 +647,8 @@ def grade(
         apply_proc = _git(["apply", "--binary", str(patch_file)], cwd=cand_repo)
         if apply_proc.returncode != 0:
             err = apply_proc.stderr.decode("utf-8", errors="replace").strip()
-            return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain)
+            full = any(line.endswith(": No space left on device") for line in err.splitlines())
+            return _make_verdict("error" if full else "fail", f"final.patch did not apply: {err}", min_gain)
 
         # Compared on disk, not through git: a patch's own .gitignore or .gitattributes must not decide what changed.
         trees = []
