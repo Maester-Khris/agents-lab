@@ -30,21 +30,23 @@ const PROBES = [
 export default function ThreatModel() {
   return (
     <Shell active="threat">
-      <section className="tm-top on-petrol on-deep">
-        <div className="wrap">
+      <section className="on-petrol on-deep">
+        <div className="wrap page-top tm-top">
           <h1 className="display">Repos, model output and patches are not trusted.</h1>
           <div className="tm-sub"><p className="lead">The aim is to protect the hidden check, the verdict, the model key and the host.</p><p className="lead">The protection is partial. The known gaps are on this page, at the same size as the rest.</p></div>
         </div>
       </section>
       <section className="band on-petrol"><div className="wrap"><GradingCell /></div></section>
-      <section className="tm-both">
-        <div className="on-glass">
-          <h2 className="title">What holds</h2>
-          <ul>{HOLDS.map(([t, d]) => <li key={t}><Icon kind="built" /><div><h3 className="head">{t}</h3><p>{d}</p></div></li>)}</ul>
-        </div>
-        <div className="on-sodium">
-          <h2 className="title">What gets past it</h2>
-          <ul>{GAPS.map((g) => <li key={g}><Icon kind="limit" /><p>{g}</p></li>)}</ul>
+      <section className="band on-glass">
+        <div className="wrap tm-both">
+          <div className="tm-holds">
+            <h2 className="title">What holds</h2>
+            <ul className="rows">{HOLDS.map(([t, d]) => <li key={t} className="icon-row"><Icon kind="built" /><div><h3 className="head">{t}</h3><p>{d}</p></div></li>)}</ul>
+          </div>
+          <div className="tm-gaps">
+            <h2 className="title">What gets past it</h2>
+            <ul className="rows">{GAPS.map((g) => <li key={g} className="icon-row"><Icon kind="limit" /><p>{g}</p></li>)}</ul>
+          </div>
         </div>
       </section>
       <section className="band on-petrol">

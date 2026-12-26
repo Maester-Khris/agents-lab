@@ -21,22 +21,6 @@ export function Mark() {
   );
 }
 
-// Bends whatever sits behind it into ribs, the way the wall on the home page does. Wide ribs are for very large type.
-const rib = (w) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${w}' height='16'%3E%3ClinearGradient id='g'%3E%3Cstop stop-color='rgb(255,128,0)'/%3E%3Cstop offset='1' stop-color='rgb(0,128,0)'/%3E%3C/linearGradient%3E%3Crect width='${w}' height='16' fill='url(%23g)'/%3E%3C/svg%3E`;
-function FluteFilters() {
-  return (
-    <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
-      {[['flute', 16, 58], ['flute-wide', 64, 620]].map(([id, w, scale]) => (
-        <filter key={id} id={id} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-          <feImage href={rib(w)} x="0" y="0" width={w} height="16" result="rib" />
-          <feTile in="rib" result="ribs" />
-          <feDisplacementMap in="SourceGraphic" in2="ribs" scale={scale} xChannelSelector="R" yChannelSelector="G" />
-        </filter>
-      ))}
-    </svg>
-  );
-}
-
 function ViewSwitch() {
   const view = useView();
   return (
@@ -49,7 +33,8 @@ function ViewSwitch() {
   );
 }
 
-function Nav({ active }) {
+function Header({ active }) {
+  const view = useView();
   const [open, setOpen] = useState(false);
   useEffect(() => {
     document.documentElement.classList.toggle('menu-open', open);
@@ -58,46 +43,44 @@ function Nav({ active }) {
     return () => window.removeEventListener('keydown', esc);
   }, [open]);
   return (
-    <header className={`nav on-petrol ${open ? 'is-open' : ''}`}>
-      <a className="brand" href="/"><Mark /><span>{site.name}</span></a>
-      <nav aria-label="Main" id="menu">
-        {LINKS.map(([id, href, label]) => (
-          <a key={id} href={href} aria-current={active === id ? 'page' : undefined}>{label}</a>
-        ))}
-        <a href={site.repoUrl}>GitHub</a>
-      </nav>
-      <ViewSwitch />
-      <button type="button" className="menu-btn" aria-expanded={open} aria-controls="menu" onClick={() => setOpen(!open)}>{open ? 'Close' : 'Menu'}</button>
+    <header className={`top on-petrol on-deep ${open ? 'is-open' : ''}`}>
+      <div className="nav wrap">
+        <a className="brand" href="/"><Mark /><span>{site.name}</span></a>
+        <nav aria-label="Main" id="menu">
+          {LINKS.map(([id, href, label]) => (
+            <a key={id} href={href} aria-current={active === id ? 'page' : undefined}>{label}</a>
+          ))}
+          <a href={site.repoUrl}>GitHub</a>
+        </nav>
+        <ViewSwitch />
+        <button type="button" className="menu-btn" aria-expanded={open} aria-controls="menu" onClick={() => setOpen(!open)}>{open ? 'Close' : 'Menu'}</button>
+      </div>
+      <div role="status">
+        {view === 'agent' ? (
+          <div className="agent-line"><p className="wrap"><b>Agent view.</b> <span className="agent-long">You are on the agents’ side. </span>The final check and its results are sealed. <button type="button" onClick={() => setView('you')}>Exit</button></p></div>
+        ) : null}
+      </div>
     </header>
-  );
-}
-
-function AgentBar() {
-  const view = useView();
-  return (
-    <div className="agent-bar" role="status">
-      {view === 'agent' ? <p>You are on the agents’ side. The final check and its results are behind glass. <button type="button" onClick={() => setView('you')}>Go back to your side</button></p> : null}
-    </div>
   );
 }
 
 function Footer() {
   return (
     <footer className="foot on-petrol on-deep">
-      <div className="wrap foot-top">
-        <p className="head foot-line">{PROVES} Read the code, read the run, then decide.</p>
+      <div className="wrap foot-in">
+        <p className="title foot-line">{PROVES} Read the code, read the run, then decide.</p>
         <div className="actions">
           <a className="btn" href="/run/">Open the recorded run</a>
           <a className="btn btn-line" href={site.repoUrl}>View source on GitHub</a>
         </div>
         <ul className="foot-links">
+          <li><a className="brand" href="/"><Mark /><span>{site.name}</span></a></li>
           {LINKS.map(([id, href, label]) => <li key={id}><a href={href}>{label}</a></li>)}
           <li><a href="/run/">Recorded run</a></li>
           <li><a href="/verdict/">Verdict</a></li>
           <li><a href={site.repoUrl}>GitHub</a></li>
         </ul>
       </div>
-      <div className="foot-word" aria-hidden="true"><span>{site.name}</span><i /></div>
     </footer>
   );
 }
@@ -106,11 +89,9 @@ export default function Shell({ active = null, children }) {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <FluteFilters />
-      <Nav active={active} />
+      <Header active={active} />
       <main id="main">{children}</main>
       <Footer />
-      <AgentBar />
     </>
   );
 }

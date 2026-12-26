@@ -1,11 +1,14 @@
-.rig { display: grid; gap: clamp(26px, 3.4vw, 54px); }
-.rig-row { display: grid; grid-template-columns: 1fr; }
+.rig { display: grid; gap: 26px; min-width: 0; }
+.rig-row { display: grid; gap: 8px; transition: opacity .2s; }
 .rig-label { font-weight: 560; }
-.rig-num { font-size: clamp(4.6rem, 15.5vw, 16rem); line-height: .86; font-weight: 600; font-stretch: 121%; letter-spacing: -.065em; margin-left: -.05em; }
-.rig-num small { font-size: .26em; letter-spacing: -.03em; font-weight: 560; font-stretch: 108%; }
-.rig-bar { position: relative; height: clamp(26px, 3vw, 46px); width: calc(var(--share) * 100%); margin-top: clamp(12px, 1.5vw, 22px); background: repeating-linear-gradient(90deg, var(--fg) 0 11px, color-mix(in srgb, var(--fg) 72%, var(--bg)) 14px, var(--fg) 16px); opacity: .92; border-radius: 3px; }
-.rig-bar i { position: absolute; left: 0; top: -9px; bottom: -9px; width: 12px; margin-left: -6px; border-radius: 6px; background: #fff; box-shadow: 0 0 0 4px var(--fg); opacity: 0; }
-.rig-foot { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
-.rig-foot p { max-width: 40em; flex: 1 1 280px; }
-.rig-row { transition: opacity .2s; }
-.rig:has(.is-on) .rig-row:not(.is-on) { opacity: .45; }
+.rig-label .mute { font-weight: 400; margin-left: .3em; }
+.rig-line { display: grid; grid-template-columns: minmax(0, 1fr) 4.4em; align-items: center; gap: 20px; font-size: clamp(1.6rem, 2.2vw, 2.1rem); }
+.rig-num { font-weight: 580; font-stretch: 107%; letter-spacing: -.03em; line-height: 1.5; text-align: right; white-space: nowrap; }
+.rig-num small { font-size: .6em; letter-spacing: 0; font-weight: 500; color: var(--mute); }
+.rig-track { background: color-mix(in srgb, var(--fg) 7%, transparent); border-radius: 4px; }
+.rig-bar { position: relative; height: 34px; width: calc(var(--share) * 100%); border-radius: 4px; background: repeating-linear-gradient(90deg, #0f5a62 0 11px, #1a7276 15px, #0f5a62 18px); }
+.rig-after .rig-bar { background: repeating-linear-gradient(90deg, #ff7a1f 0 11px, #ffa869 15px, #ff7a1f 18px); }
+.rig-bar i { position: absolute; left: 0; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--fg); box-shadow: 0 0 0 2px var(--bg); opacity: 0; }
+.rig-foot { display: flex; align-items: center; gap: 14px 24px; flex-wrap: wrap; margin-top: 6px; }
+.rig-foot p { max-width: 44em; flex: 1 1 280px; }
+.rig:has(.is-on) .rig-row:not(.is-on) { opacity: .5; }

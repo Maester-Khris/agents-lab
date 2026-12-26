@@ -43,7 +43,7 @@ function TraceRow({ r }) {
     <li className={`tr-row tr-${r.who} ${r.type ? `tr-${r.type}` : ''} ${open ? 'is-open' : ''}`}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="tr-title">{r.title}{r.failed ? ' ✕ failed' : ''}</span>
-        {r.sealed ? <Sealed as="span" className="tr-seal" note={null}>{text}</Sealed> : text}
+        {r.sealed ? <Sealed as="span" className="tr-seal">{text}</Sealed> : text}
         <span className="tr-field" aria-hidden="true"><i style={{ left: `${(r.start / total) * 100}%`, width: `${((r.end - r.start) / total) * 100}%` }} /></span>
         <span className="tr-time num">{r.time === undefined ? '' : seconds(r.time)}</span>
         <span className="tr-cost num">{r.cost}</span>
@@ -111,24 +111,23 @@ export default function Run() {
   const check = task.check ?? {};
   return (
     <Shell active="runs">
-      <section className="rn-top on-petrol">
-        <div className="wrap">
+      <section className="on-petrol">
+        <div className="wrap page-top rn-top">
           <p className="rn-crumb"><a href="/runs/">Runs</a> <span className="mute">/ Recorded run</span></p>
           <div className="rn-title">
-            <h1 className="title">{task.name}</h1>
-            <p><span className="mute">{run.label ?? '–'} · {run.date ?? '–'}</span> <Sealed as="span" className="rn-status" note={null}><Status kind={verdict.verdict}>{word}</Status></Sealed></p>
+            <h1 className="display">{task.name}</h1>
+            <p><span className="mute">{run.label ?? '–'} · {run.date ?? '–'}</span> <Sealed as="span" className="rn-status"><Status kind={verdict.verdict}>{word}</Status></Sealed></p>
           </div>
           <div className="rn-test">
             <div><h2 className="mute">Goal</h2><p className="lead">{task.goal}</p></div>
-            <Sealed className="rn-sealed">
-              <div className="rn-check"><h2 className="mute">Hidden check (never shown to the agents)</h2><p className="lead">{METRIC[check.metric] ?? check.metric}, {DIRECTION[check.direction] ?? check.direction}, must gain at least {pct(check.min_gain)}</p></div>
+            <div className="rn-check">
+              <h2 className="mute">Hidden check (never shown to the agents)</h2>
+              <Sealed><p className="lead">{METRIC[check.metric] ?? check.metric}, {DIRECTION[check.direction] ?? check.direction}, must gain at least {pct(check.min_gain)}</p></Sealed>
               <dl className="rn-result">
-                <div><dt>Original code</dt><dd>{ms(verdict.baseline_ms)}</dd></div>
-                <div><dt>Patched code</dt><dd>{ms(verdict.candidate_ms)}</dd></div>
-                <div><dt>Gain</dt><dd>{pct(verdict.gain)}</dd></div>
+                {[['Original code', ms(verdict.baseline_ms)], ['Patched code', ms(verdict.candidate_ms)], ['Gain', pct(verdict.gain)]].map(([k, v]) => <div key={k}><dt>{k}</dt><dd><Sealed>{v}</Sealed></dd></div>)}
               </dl>
               <p className="small mute">Original and patched code were run alternately, three times each, after the agents finished. <a href="/verdict/">Read the verdict</a></p>
-            </Sealed>
+            </div>
           </div>
           <nav className="rn-jump" aria-label="On this page">
             <a href="#trace">Director and researcher log</a><a href="#infrastructure">Infrastructure &amp; cost</a><a href="#get-the-code">Get the code</a>

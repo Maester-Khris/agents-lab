@@ -12,11 +12,11 @@ recorded run comes from `src/data/*.json`. The two Cloud Run results on `/how-it
 - The build also renders each page to HTML, so the text is there before, and without, JavaScript.
 - `src/scene/glass.js` is the 3D wall on the home page (three.js). It loads after the text, only there. Without WebGL
   a CSS version stays in its place; with reduced motion it draws one still frame.
-- `src/components/Sealed.jsx` wraps anything the agents are never shown. "View as: Agent" in the top bar puts it behind
-  glass on every page. Wrap new results or final-check facts in it. It is a demonstration, not a secret: the text is in
+- `src/components/Sealed.jsx` wraps anything the agents are never shown. "View as: Agent" in the top bar puts a plate of
+  ribbed glass over it on every page. Wrap only the value, and leave its label outside, so the page still reads. It is a demonstration, not a secret: the text is in
   the page.
-- Colours, type and the four grounds (`on-glass`, `on-petrol`, `on-deep`, `on-sodium`) are in `src/styles/base.css`.
-  Fonts are bundled from npm, so no page calls another host.
+- Colours, type and the four grounds (`on-glass`, `on-paper`, `on-petrol`, `on-deep`) are in `src/styles/base.css`.
+  Orange is an accent, never a ground. Fonts are bundled from npm, so no page calls another host.
 
 ## Run it
 

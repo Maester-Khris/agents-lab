@@ -1,20 +1,17 @@
-.h-replay { display: grid; gap: clamp(32px, 4vw, 60px); }
-.h-replay-text { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px clamp(24px, 6vw, 110px); align-items: end; }
-.h-replay-text .title { font-size: clamp(2.7rem, 7vw, 7.4rem); }
-.h-note { max-width: 62em; }
-.h-rig.is-sealed > .sealed-in { filter: url(#flute-wide) blur(6px); }
-.h-rig > .sealed-pane { inset: 0; }
-.h-rig > .sealed-in { display: grid; gap: clamp(40px, 5vw, 80px); }
-.h-rig-head { display: flex; justify-content: space-between; gap: 20px; align-items: baseline; flex-wrap: wrap; }
-.h-rig-head .status { font-size: clamp(1.35rem, 2.1vw, 1.95rem); }
-.h-cell { display: grid; gap: clamp(34px, 4.4vw, 68px); justify-items: start; }
-.h-cell > .gc { width: 100%; }
-.h-cell .title { max-width: 11em; font-size: clamp(2.6rem, 6.4vw, 6.8rem); }
-/* Built work is set solid. Planned work is only an outline. */
-.h-state { display: grid; gap: clamp(50px, 6vw, 100px); }
-.h-state ul { margin-top: 20px; }
-.h-state li { display: inline; font-size: clamp(1.7rem, 4.3vw, 4.5rem); font-weight: 600; font-stretch: 110%; letter-spacing: -.045em; line-height: 1.1; }
-.h-state li:not(:last-child)::after { content: ''; display: inline-block; width: .16em; height: .62em; margin: 0 .3em 0 .32em; background: var(--sodium); transform: skewX(-8deg); }
-.h-outline li { color: transparent; -webkit-text-stroke: 1.8px #2c5654; }
-.h-outline li:not(:last-child)::after { background: none; box-shadow: inset 0 0 0 1.4px #2c5654; }
-@media (max-width: 860px) { .h-replay-text { grid-template-columns: 1fr; } .h-state li { display: block; font-size: 1.8rem; padding: 9px 0; border-top: 1px solid var(--line); } .h-state li:not(:last-child)::after { display: none; } .h-outline li { -webkit-text-stroke-width: 1px; } }
+.h-stack { display: grid; gap: clamp(28px, 3vw, 44px); }
+.h-stack > .gc { width: 100%; }
+.h-intro .small { margin-top: 12px; }
+.h-intro .lead, .h-intro .small, .h-note { max-width: 46em; }
+.h-gain { display: grid; gap: 18px; justify-items: start; }
+.h-gain p { font-size: 1.1rem; } .h-gain p .sealed { margin-left: .4em; }
+.h-gain .title { max-width: 13em; }
+
+.h-state-head { display: grid; gap: 24px; }
+.h-state { display: grid; grid-template-columns: 1fr 1fr; gap: 40px clamp(28px, 4vw, 64px); }
+.h-state h3 { display: flex; justify-content: space-between; padding-bottom: 14px; border-bottom: 2px solid var(--pass); }
+.h-state h3 .num { font-weight: 480; }
+.h-planned h3 { border-bottom: 2px dashed color-mix(in srgb, var(--mute) 70%, transparent); }
+.h-state li { display: grid; grid-template-columns: 1em minmax(0, 1fr); gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 1.04rem; line-height: 1.45; }
+.h-state li svg { width: 1em; margin-top: .24em; color: var(--mute); }
+.h-built li svg { color: var(--pass); }
+@media (max-width: 620px) { .h-state { grid-template-columns: minmax(0, 1fr); } }

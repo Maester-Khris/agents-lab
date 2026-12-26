@@ -5,9 +5,9 @@ import LatencyRig from '../components/LatencyRig.jsx';
 import Contract from '../components/Contract.jsx';
 import GradingCell from '../components/GradingCell.jsx';
 import Sealed from '../components/Sealed.jsx';
-import Status from '../components/Status.jsx';
+import Status, { Icon } from '../components/Status.jsx';
 import { pct } from '../lib/format.js';
-import { verdict } from '../lib/timeline.js';
+import { grading, verdict } from '../lib/timeline.js';
 import { PROVES } from '../lib/words.js';
 import './Home.css';
 
@@ -20,47 +20,53 @@ export default function Home() {
       <Walk />
 
       <section className="band on-glass">
-        <div className="wrap h-replay">
-          <div className="h-replay-text">
-            <h2 className="title rise">Watch a whole run.</h2>
-            <p className="lead">This is the record of one real run, not a mock-up. Every block is a model call or a tool call, at its recorded length. Drag across it to read any moment.</p>
+        <div className="wrap h-stack">
+          <div className="split h-intro">
+            <h2 className="title">Watch a whole run.</h2>
+            <div>
+              <p className="lead">This is the record of one real run, not a mock-up. Every block is a model call or a tool call, at its recorded length. Drag across it to read any moment.</p>
+              <p className="small mute">The record on this site keeps how long each call took, not when it started, so calls are laid end to end. The verifier’s {grading.seconds.toFixed(0)} s are recorded too.</p>
+            </div>
           </div>
           <Replay />
           <p className="small mute h-note">One run on an example task, a chat service with a blocking problem. Free model, graded before the service and the hidden check were separated. {PROVES} <a href="/run/">See every step of this run</a></p>
         </div>
       </section>
 
-      <section className="band on-sodium">
-        <Sealed className="wrap h-rig">
-          <div className="h-rig-head">
-            <h2 className="head">The bar was a {pct(verdict.min_gain)} gain. The patch gained {pct(verdict.gain)}.</h2>
-            <Status kind={verdict.verdict}>{String(verdict.verdict).toUpperCase()}</Status>
+      <section className="band on-paper">
+        <div className="wrap split">
+          <div className="h-gain">
+            <h2 className="title">The bar was a <Sealed as="span">{pct(verdict.min_gain)}</Sealed> gain. The patch gained <Sealed as="span">{pct(verdict.gain)}.</Sealed></h2>
+            <p><span className="mute">Verdict</span> <Sealed as="span"><Status kind={verdict.verdict}>{String(verdict.verdict).toUpperCase()}</Status></Sealed></p>
           </div>
           <LatencyRig />
-        </Sealed>
+        </div>
       </section>
 
       <section className="band on-glass"><div className="wrap"><Contract /></div></section>
 
       <section className="band on-petrol">
-        <div className="wrap h-cell">
-          <h2 className="title rise">Grade the patch as if it wants to cheat.</h2>
+        <div className="wrap h-stack">
+          <h2 className="title">Grade the patch as if it wants to cheat.</h2>
           <GradingCell />
           <a className="arrow-link" href="/threat-model/">What we protect, and what we don’t yet <span aria-hidden="true">→</span></a>
         </div>
       </section>
 
       <section className="band on-glass">
-        <div className="wrap h-state">
-          <div>
-            <h2 className="head"><Status kind="built">Built today</Status></h2>
-            <ul className="h-solid">{BUILT.map((t) => <li key={t}>{t}</li>)}</ul>
+        <div className="wrap split">
+          <div className="h-state-head">
+            <h2 className="title">What is built, and what is not yet.</h2>
+            <a className="arrow-link" href="/decisions/">Why it is built this way: decisions <span aria-hidden="true">→</span></a>
           </div>
-          <div>
-            <h2 className="head"><Status kind="planned">Planned</Status></h2>
-            <ul className="h-outline">{PLANNED.map((t) => <li key={t}>{t}</li>)}</ul>
+          <div className="h-state">
+            {[['built', 'Built today', BUILT], ['planned', 'Planned', PLANNED]].map(([kind, title, items]) => (
+              <section key={kind} className={`h-${kind}`}>
+                <h3 className="head"><Status kind={kind}>{title}</Status><span className="mute num">{items.length}</span></h3>
+                <ul>{items.map((t) => <li key={t}><Icon kind={kind} />{t}</li>)}</ul>
+              </section>
+            ))}
           </div>
-          <a className="arrow-link" href="/decisions/">Why it is built this way: decisions <span aria-hidden="true">→</span></a>
         </div>
       </section>
     </Shell>

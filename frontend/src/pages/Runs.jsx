@@ -4,6 +4,7 @@ import Status, { Icon } from '../components/Status.jsx';
 import Sealed from '../components/Sealed.jsx';
 import { pct, usd } from '../lib/format.js';
 import { shortDate } from '../lib/words.js';
+import { useView } from '../lib/hooks.js';
 import runs from '../data/runs.json';
 import task from '../data/task.json';
 import './Runs.css';
@@ -29,11 +30,11 @@ function Row({ run }) {
     <li className={`ru-row ru-${KIND[run.status]} ${open ? 'is-open' : ''}`}>
       <div className="ru-name">
         <h2 className="head">{open ? <a href="/run/">{run.label}</a> : run.label}</h2>
-        <Sealed note={null}><p className="mute">{run.note}</p></Sealed>
+        <Sealed><p className="mute">{run.note}</p></Sealed>
         <p className="small mute">Started {shortDate(run.date)}</p>
         {open ? <p className="ru-open" aria-hidden="true">Open this run →</p> : null}
       </div>
-      <Sealed className="ru-gain" note={null}>
+      <Sealed className="ru-gain">
         <div className="ru-field">
           {has ? <i className="ru-bar" style={{ width: `${run.gain * 100}%` }} aria-hidden="true" /> : null}
           <div className="ru-value" style={{ left: `${(has ? run.gain : 0) * 100}%` }}>
@@ -51,15 +52,17 @@ function Row({ run }) {
 }
 
 export default function Runs() {
-  const [filter, setFilter] = useState('all');
+  const agent = useView() === 'agent';
+  const [picked, setFilter] = useState('all');
+  const filter = agent ? 'all' : picked; // pass or fail is a result, so agents cannot sort by it
   const count = (s) => runs.filter((r) => r.status === s).length;
   const shown = filter === 'all' ? runs : runs.filter((r) => r.status === filter);
   return (
     <Shell active="runs">
       <section className="ru on-glass">
-        <div className="wrap">
+        <div className="wrap page-top">
           <div className="ru-top">
-            <h1 className="display">{runs.length} runs.<br /><Sealed as="span" className="ru-inline" note={null}>{count('passed')} passed.</Sealed></h1>
+            <h1 className="display">{runs.length} runs. <Sealed as="span">{count('passed')} passed.</Sealed></h1>
             <div className="ru-say">
               <p className="lead">The ones that failed stay on the list, with the reason. All of them ran the example task pack.</p>
               <div className="actions"><button type="button" className="btn" disabled>+ New run</button><Status kind="planned" /></div>
@@ -69,14 +72,14 @@ export default function Runs() {
           <div className="ru-tools">
             <div className="ru-filter" role="group" aria-label="Filter by status">
               {[['all', 'All'], ['passed', 'Pass'], ['failed', 'Fail']].map(([id, label]) => (
-                <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{KIND[id] ? <Icon kind={KIND[id]} /> : null}{label}</button>
+                <button key={id} type="button" disabled={agent && id !== 'all'} aria-pressed={filter === id} onClick={() => setFilter(id)}>{KIND[id] ? <Icon kind={KIND[id]} /> : null}{label}</button>
               ))}
             </div>
             <p className="mute" aria-live="polite">Showing {shown.length} of {runs.length} runs.</p>
           </div>
 
           <div className="ru-chart" style={{ '--bar': `${bar * 100}%` }}>
-            <div className="ru-axis" aria-hidden="true"><span>Run</span><div><b>p95 gain</b><em>The bar: {pct(bar)}</em></div><span>Used, of its cap</span></div>
+            <div className="ru-axis" aria-hidden="true"><span>Run</span><div><b>p95 gain</b>{agent ? null : <em>The bar: {pct(bar)}</em>}</div><span>Used, of its cap</span></div>
             <ul>{shown.map((r) => <Row key={r.label} run={r} />)}</ul>
           </div>
         </div>

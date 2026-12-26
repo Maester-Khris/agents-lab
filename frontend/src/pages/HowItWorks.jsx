@@ -37,7 +37,7 @@ export default function HowItWorks() {
   return (
     <Shell active="how">
       <section className="hw on-petrol">
-        <div className="wrap hw-top"><h1 className="display">From a goal to a verdict in six steps.</h1></div>
+        <div className="wrap page-top hw-top"><h1 className="display">From a goal to a verdict in six steps.</h1></div>
         <div className="wrap hw-grid">
           <div className="hw-pin" aria-hidden="true">
             <div className="hw-stack">

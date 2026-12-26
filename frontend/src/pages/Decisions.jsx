@@ -24,8 +24,8 @@ const LIMITS = [
 export default function Decisions() {
   return (
     <Shell active="decisions">
-      <section className="dc-top on-glass">
-        <div className="wrap">
+      <section className="on-glass dc-top">
+        <div className="wrap page-top">
           <h1 className="display">Decisions, failures and limits</h1>
           <p className="lead">What we chose, what broke, and what this still does not protect.</p>
         </div>
@@ -43,24 +43,27 @@ export default function Decisions() {
       <section className="band on-petrol">
         <div className="wrap">
           <h2 className="title">What broke, and the fix</h2>
+          <div className="dc-cols" aria-hidden="true"><Status kind="fail">Before</Status><Status kind="pass">Fix</Status></div>
           <ul className="dc-fixes">
             {FIXES.map(([before, fix]) => (
               <li key={before}>
-                <div className="dc-before"><Status kind="fail">Before</Status><p>{before}</p></div>
-                <div className="dc-fix"><Status kind="pass">Fix</Status><p>{fix}</p></div>
+                <div className="dc-before"><span className="dc-tag"><Status kind="fail">Before</Status></span><p>{before}</p></div>
+                <div className="dc-fix"><span className="dc-tag"><Status kind="pass">Fix</Status></span><p>{fix}</p></div>
               </li>
             ))}
           </ul>
         </div>
       </section>
 
-      <section className="band on-sodium">
-        <div className="wrap dc-limits">
+      <section className="band on-paper">
+        <div className="wrap split">
           <h2 className="title">Known limits</h2>
-          <ul>{LIMITS.map((l) => <li key={l}><Icon kind="limit" /><span>{l}</span></li>)}</ul>
-          <div className="actions">
-            <a className="btn" href="/threat-model/">Read the threat model</a>
-            <a className="btn btn-line" href={`${site.repoUrl}/blob/main/docs/decisions.md`}>Full decision log on GitHub</a>
+          <div className="dc-limits">
+            <ul className="rows">{LIMITS.map((l) => <li key={l} className="icon-row"><Icon kind="limit" /><span>{l}</span></li>)}</ul>
+            <div className="actions">
+              <a className="btn" href="/threat-model/">Read the threat model</a>
+              <a className="btn btn-line" href={`${site.repoUrl}/blob/main/docs/decisions.md`}>Full decision log on GitHub</a>
+            </div>
           </div>
         </div>
       </section>

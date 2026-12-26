@@ -28,10 +28,10 @@ export default function Walk() {
     const stages = [...el.querySelectorAll('.walk-stage')];
 
     const read = () => {
-      const room = el.offsetHeight - window.innerHeight;
+      const room = el.offsetHeight - el.firstElementChild.offsetHeight;
       const p = room > 0 ? clamp(-el.getBoundingClientRect().top / room) : 0;
       if (still) return 0;
-      const show = [windowed(p, -1, -0.9, 0.1, 0.24), windowed(p, 0.32, 0.42, 0.52, 0.62), windowed(p, 0.74, 0.86, 2, 3)];
+      const show = [windowed(p, -1, -0.9, 0.1, 0.2), windowed(p, 0.26, 0.35, 0.55, 0.64), windowed(p, 0.7, 0.8, 2, 3)];
       stages.forEach((s, i) => {
         s.style.opacity = show[i];
         s.style.visibility = show[i] < 0.02 ? 'hidden' : 'visible';
@@ -96,7 +96,7 @@ export default function Walk() {
             <p className="lead">The goal, the repo, a dev check they may run. {lanes.length} lanes, one after another, in a sandbox with no network.</p>
           </div>
           <div>
-            <h2 className="title">This side</h2>
+            <h2 className="title">{agent ? 'The other side' : 'This side'}</h2>
             <p className="lead">The final check. It is never mounted where the agents work, and the documents they read never contain its command.</p>
           </div>
         </div>

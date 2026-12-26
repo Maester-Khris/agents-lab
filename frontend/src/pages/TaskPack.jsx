@@ -31,15 +31,13 @@ const PARTS = [
 
 function FinalCheck({ agent, closed, setClosed }) {
   return (
-    <div className="tp-final on-sodium">
+    <div className="tp-final on-paper">
       <p><b>Hidden from agents.</b> Sealed: its command is left out of the file on this page, too.</p>
-      <Sealed closed={closed} note={null}>
-        <dl>
-          <div><dt>Metric</dt><dd>{METRIC[check.metric] ?? check.metric ?? '–'}</dd></div>
-          <div><dt>Direction</dt><dd>{DIRECTION[check.direction] ?? check.direction ?? '–'}</dd></div>
-          <div><dt>Minimum gain</dt><dd>{pct(check.min_gain)}</dd></div>
-        </dl>
-      </Sealed>
+      <dl>
+        {[['Metric', METRIC[check.metric] ?? check.metric ?? '–'], ['Direction', DIRECTION[check.direction] ?? check.direction ?? '–'], ['Minimum gain', pct(check.min_gain)]].map(([k, v]) => (
+          <div key={k}><dt>{k}</dt><dd><Sealed closed={closed}>{v}</Sealed></dd></div>
+        ))}
+      </dl>
       <button type="button" className="btn" disabled={agent} aria-expanded={!closed && !agent} onClick={() => setClosed(!closed)}>{agent ? 'Agents cannot lift this' : closed ? 'Lift the glass' : 'Put the glass back'}</button>
     </div>
   );
@@ -73,8 +71,8 @@ export default function TaskPack() {
   }, [on]);
   return (
     <Shell active="task-pack">
-      <section className="tp-top on-petrol">
-        <div className="wrap">
+      <section className="on-petrol">
+        <div className="wrap page-top">
           <h1 className="display">One file sets the whole job.</h1>
           <div className="tp-sub">
             <p className="lead">Task pack: <code>{task.name}</code>. The goal, what is off limits, how long and how much, and a final check the agents never get to read.</p>

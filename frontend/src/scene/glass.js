@@ -60,7 +60,7 @@ void main(){
   float lit = exp(-r*.34)*smoothstep(.6,-.7,vP.z);
   vec3 col = vec3(.004,.024,.027) + vec3(1.,.27,.035)*lit*.75 + vec3(1.,.55,.22)*exp(-r*1.1)*smoothstep(.2,-.6,vP.z)*.35;
   float graze = pow(1.-abs(normalize(uCam-vP).y),3.);
-  gl_FragColor = vec4(col, mix(.90,.50,graze)*smoothstep(13.,2.5,r));
+  gl_FragColor = vec4(col, mix(mix(1.,.90,uLift), mix(1.,.50,uLift), graze)*smoothstep(13.,2.5,r));
 }`;
 
 const GLASS_VERT = `
@@ -69,16 +69,19 @@ void main(){ vL = position; vN = normal; vec4 w = modelMatrix*vec4(position,1.);
 
 const GLASS_FRAG = `
 varying vec3 vL; varying vec3 vN; varying vec3 vW;
-uniform sampler2D uRoom; uniform mat4 uVP; uniform vec3 uCam; uniform float uPitch; uniform float uTime; uniform float uDim;
+uniform sampler2D uRoom; uniform mat4 uVP; uniform vec3 uCam; uniform float uPitch; uniform float uTime; uniform float uDim; uniform float uSink;
 vec2 uvOf(vec3 p){ vec4 c = uVP*vec4(p,1.); return c.xy/c.w*.5+.5; }
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
 void main(){
   vec3 v = normalize(uCam-vW);
+  // The slab sinks into the dark before it meets the floor, so no hard line crosses the picture.
+  float rise = smoothstep(0., uSink, vL.y+${(GLASS.h / 2).toFixed(2)});
+  vec3 foot = vec3(.004,.021,.024);
   if (abs(vN.z) < .5) { // the polished edge
     float e = pow(abs(vL.z)/${(GLASS.d / 2).toFixed(2)},2.);
     vec3 c = mix(vec3(.20,.62,.58), vec3(.75,1.,.96), e);
     c *= .45+.55*smoothstep(-3.,3.,vL.y);
-    gl_FragColor = vec4(c*.62*uDim,1.);
+    gl_FragColor = vec4(mix(foot, c*.62*uDim, rise),1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     return;
@@ -108,7 +111,7 @@ void main(){
   float fres = pow(1.-abs(dot(v,vec3(0.,0.,1.))),3.);
   col = mix(col, vec3(.05,.22,.23), fres*.55);
   col += (n-.5)*.006;
-  gl_FragColor = vec4(col*uDim,1.);
+  gl_FragColor = vec4(mix(foot, col*uDim, rise),1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -186,15 +189,10 @@ export function createGlassScene(canvas, { sparks = 20, lanes = 2 } = {}) {
   scene.add(swarm);
 
   const rt = new WebGLRenderTarget(4, 4, { type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, samples: 0 });
-  const glassU = { uRoom: { value: rt.texture }, uVP: { value: camera.projectionMatrix.clone() }, uCam: { value: camera.position }, uPitch: { value: 0.235 }, uTime: roomU.uTime, uDim: { value: 1 } };
+  const glassU = { uRoom: { value: rt.texture }, uVP: { value: camera.projectionMatrix.clone() }, uCam: { value: camera.position }, uPitch: { value: 0.235 }, uTime: roomU.uTime, uDim: { value: 1 }, uSink: { value: 2.4 } };
   const glass = new Mesh(new BoxGeometry(GLASS.w, GLASS.h, GLASS.d), new ShaderMaterial({ vertexShader: GLASS_VERT, fragmentShader: GLASS_FRAG, uniforms: glassU }));
   glass.position.y = FLOOR + GLASS.h / 2;
   scene.add(glass);
-  // The wall's own reflection, under the floor.
-  const mirrorU = { ...glassU, uVP: { value: glassU.uVP.value.clone() }, uDim: { value: 0.42 } };
-  const glassMirror = new Mesh(glass.geometry, new ShaderMaterial({ vertexShader: GLASS_VERT, fragmentShader: GLASS_FRAG, uniforms: mirrorU }));
-  glassMirror.position.y = FLOOR - GLASS.h / 2;
-  scene.add(glassMirror);
 
   const size = new Vector2(1, 1);
   let progress = 0;
@@ -227,8 +225,7 @@ export function createGlassScene(canvas, { sparks = 20, lanes = 2 } = {}) {
     roomU.uTime.value = time;
     place();
     glassU.uVP.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(glass.matrixWorld);
-    mirrorU.uVP.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(glassMirror.matrixWorld);
-    glass.visible = glassMirror.visible = false;
+    glass.visible = false;
     // seen from behind, sparks belong to the room beyond the glass; from the front they stay in front of it
     swarm.visible = camera.position.z < 0;
     const tm = renderer.toneMapping;
@@ -237,7 +234,7 @@ export function createGlassScene(canvas, { sparks = 20, lanes = 2 } = {}) {
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     renderer.toneMapping = tm;
-    glass.visible = glassMirror.visible = true;
+    glass.visible = true;
     swarm.visible = true;
     renderer.render(scene, camera);
   }
