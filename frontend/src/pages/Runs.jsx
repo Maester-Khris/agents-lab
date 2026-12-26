@@ -62,9 +62,9 @@ export default function Runs() {
       <section className="ru on-glass">
         <div className="wrap page-top">
           <div className="ru-top">
-            <h1 className="display">{runs.length} runs. <Sealed as="span">{count('passed')} passed.</Sealed></h1>
+            <h1 className="display">{runs.length} smoke runs.<br /><Sealed as="span">{count('passed')} passed.</Sealed></h1>
             <div className="ru-say">
-              <p className="lead">The ones that failed stay on the list, with the reason. All of them ran the example task pack.</p>
+              <p className="lead">The ones that failed stay on the list, with the reason. All of them ran the example task pack. The Cloud Run runs are not on this list.</p>
               <div className="actions"><button type="button" className="btn" disabled>+ New run</button><Status kind="planned" /></div>
             </div>
           </div>

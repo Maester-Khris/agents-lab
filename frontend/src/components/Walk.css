@@ -30,6 +30,7 @@
 .walk-facts div { display: grid; grid-template-columns: 6.4em 1fr; gap: 12px; padding: 13px 0; border-top: 1px solid #e9f5f340; }
 .walk-facts dt { color: #a9cbc8; }
 .walk-facts dd { font-weight: 560; }
+.walk-note { color: #a9cbc8; max-width: 27em; }
 
 @media (max-width: 860px) {
   .walk { height: 320vh; }

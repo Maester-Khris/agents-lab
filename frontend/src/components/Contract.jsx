@@ -16,7 +16,7 @@ function Pack() {
         <b>protected</b>{`\n${(task.protected ?? []).join('  ')}\n\n`}
         <b>dev_command</b>{`\n${task.dev_command}`}
       </code></pre>
-      <p>A task pack is one folder with a <code>task.json</code>. Agents may not change the protected paths.</p>
+      <p>A task pack is one folder with a <code>task.json</code>. Agents may not change the protected paths. Simplified here: final check and service commands omitted.</p>
       <a className="arrow-link" href="/task-pack/">Open this task pack <span aria-hidden="true">→</span></a>
     </>
   );
@@ -37,7 +37,7 @@ function Sandbox() {
         <p>Sandbox, no network</p>
         <ol>{(task.lanes ?? []).map((l, i) => <li key={l.name}><b>Lane {i + 1}</b><span>{l.name}</span></li>)}</ol>
       </div>
-      <p>A director launches the lanes, one after another. Each has its own brief and its own caps, and hands back a patch.</p>
+      <p>A director launches the lanes, one after another. Each has its own brief and its own caps, and hands back a patch. (Local and Cloud Run runs; in minikube the agents’ pod has some network.)</p>
       <a className="arrow-link" href="/how-it-works/">Follow a run step by step <span aria-hidden="true">→</span></a>
     </>
   );
@@ -46,7 +46,7 @@ function Verdict() {
   return (
     <>
       <div className="ct-verdict"><Status kind="pass">PASS</Status><span className="mute">or</span><Status kind="fail">FAIL</Status></div>
-      <p>The verifier takes one saved patch and runs the hidden check on the original code and on the patched code. The gain has to clear the bar the pack sets.</p>
+      <p>The verifier takes one saved patch and runs the hidden check on the original code and on the patched code. The gain has to clear the bar the pack sets. If grading itself goes wrong, the run ends in an error instead.</p>
       <a className="arrow-link" href="/verdict/">Read a verdict <span aria-hidden="true">→</span></a>
     </>
   );

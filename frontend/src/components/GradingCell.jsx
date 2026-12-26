@@ -29,7 +29,7 @@ export default function GradingCell() {
         <span className="gc-outer">Sandbox, no network</span>
         <div className="gc-cell gc-code"><em>{mode === 'apart' ? 'Cannot see the check’s folder or its processes' : 'Can read the check'}</em><b>{mode === 'apart' ? 'Patched service' : 'Patched code'}</b><span>the repo, with the patch</span></div>
         <div className="gc-wall"><i /></div>
-        <div className="gc-cell gc-check"><em>{mode === 'apart' ? 'Cannot see the repo. Treats every answer as untrusted' : 'Shares its files with the code it grades'}</em><b>Hidden check</b><span>the pack’s hidden folder</span></div>
+        <div className="gc-cell gc-check"><em>{mode === 'apart' ? 'Cannot see the repo. Must treat every answer as untrusted' : 'Shares its files with the code it grades'}</em><b>Hidden check</b><span>the pack’s hidden folder</span></div>
         <span className="gc-link">{mode === 'apart' ? 'loopback only' : 'same files, same processes'}</span>
       </div>
       <p className="gc-rule">For a task that starts a service, the patched service and the hidden check run in separate sandboxes. Other tasks still share one.</p>

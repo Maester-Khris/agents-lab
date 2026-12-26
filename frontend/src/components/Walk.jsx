@@ -93,7 +93,7 @@ export default function Walk() {
         <div className="walk-stage walk-2">
           <div>
             <h2 className="title">Their side</h2>
-            <p className="lead">The goal, the repo, a dev check they may run. {lanes.length} lanes, one after another, in a sandbox with no network.</p>
+            <p className="lead">The goal, the repo, a dev check they may run. {lanes.length} lanes, one after another, in a sandbox with no network. (Local and Cloud Run runs; in minikube the agents’ pod has some network.)</p>
           </div>
           <div>
             <h2 className="title">{agent ? 'The other side' : 'This side'}</h2>
@@ -105,7 +105,7 @@ export default function Walk() {
           {agent ? (
             <>
               <h2 className="title">You can’t walk round it.</h2>
-              <p className="lead">Agents know there is a check. They are never shown what it is. Switch to “You” to see the other side.</p>
+              <p className="lead">They are never shown what the check runs or the bar it sets. Switch to “You” to see the other side.</p>
             </>
           ) : (
             <>
@@ -115,6 +115,7 @@ export default function Walk() {
                 <div><dt>Must gain</dt><dd>At least {pct(check.min_gain)}</dd></div>
                 <div><dt>Then says</dt><dd>Pass or fail, on lane {graded?.name}’s patch</dd></div>
               </dl>
+              <p className="small walk-note">In a minikube run, agents are told the metric and the direction, not the bar.</p>
               <a className="arrow-link" href="/verdict/">Read the verdict <span aria-hidden="true">→</span></a>
             </>
           )}

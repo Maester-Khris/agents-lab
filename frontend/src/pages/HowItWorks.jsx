@@ -1,23 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import Shell from '../components/Shell.jsx';
+import Sealed from '../components/Sealed.jsx';
 import Status from '../components/Status.jsx';
 import './HowItWorks.css';
 
-// The steps are in run order: each one only starts when the one before it has ended.
+// The steps are in run order, except the gate (Cap), which checks every call of the whole run.
 const STEPS = [
   ['Pack', 'You write a task pack', [
-    'One folder: a goal, an optional repo, the paths agents may not change, a dev check they can see and a final check they cannot. One to four lanes, each with a brief. Caps on time, runner requests and model calls.']],
+    'One folder: a goal, a repo, the paths agents may not change, a dev check they can see and a final check they cannot. One to four lanes, each with a brief. Caps on time, runner requests and model calls.']],
   ['Brief', 'The lab writes what agents read', [
-    'The documents the agents read are generated from the pack and never contain the final check’s command. The repo arrives on a work branch with no remote, so nothing can be pushed.',
+    'The documents the agents read are generated from the pack and never contain the final check’s command. Agents get a copy with no remote, so nothing can be pushed.',
     'Optional, off by default: the director’s model can write each lane’s brief from the goal. It is never shown the final check. It has not been in a paid run.']],
   ['Work', 'Researchers take their lanes', [
     'One lane after another. In a local or Cloud Run run their commands execute in a bwrap sandbox without network, without the host’s environment and without the hidden check. They may read, write, run and measure.']],
-  ['Cap', 'Every call passes a gate', [
-    'Caps cover time, runner requests, model calls and money. Spending is stopped in code, before each call. When a lane reaches its cap, it stops, and the patch it has is saved.']],
+  ['Cap', 'Every call passes a gate, all run long', [
+    'Caps cover time, runner requests, model calls and money. Spending is stopped in code, before each call. At its own model-call or token cap, a lane submits first. When a run cap stops it, only a patch it had already submitted is kept.']],
   ['Pick', 'The director chooses one patch', [
     'The director follows fixed rules. When there are several patches, its model picks which one is graded; if that call fails, a fixed rule picks. This pick is new and has not been in a paid run.']],
   ['Grade', 'The hidden check gives the verdict', [
-    'The verdict runs from the saved patch, in a sandbox without network. When a task starts a service, the patched service and the check sit in two sandboxes. The answer is pass or fail, with the metric, the gain and the bar.']],
+    'The verdict runs from the saved patch, in a sandbox without network. When a task starts a service, the patched service and the check sit in two sandboxes. The answer is pass or fail (or the run ends in an error), with the metric, the gain and the bar.']],
 ];
 
 const PLACES = [
@@ -67,9 +68,9 @@ export default function HowItWorks() {
 
       <section className="band on-petrol on-deep">
         <div className="wrap hw-resume">
-          <h2 className="title">Kill it halfway. It picks up where it was.</h2>
+          <h2 className="title">A killed Firestore run can go on, on the same machine.</h2>
           <div>
-            <p className="lead">A run that logs to Firestore and is killed can go on, on the same machine, in the folder it started in. Finished calls are read back from the log, never repeated.</p>
+            <p className="lead">It goes on in the folder it started in. Finished calls are read back from the log, never repeated.</p>
             <pre className="hw-cmd"><code>python3 lab/cloud/run_local.py resume WORK_DIR</code></pre>
             <ul className="hw-fine">
               <li>The one call in flight at the kill runs again and counts again, so a provider may charge for it twice.</li>
@@ -82,18 +83,18 @@ export default function HowItWorks() {
 
       <section className="band on-glass">
         <div className="wrap hw-cloud">
-          <h2 className="title">Two runs on Cloud Run have passed</h2>
+          <h2 className="title">Two runs on Cloud Run <Sealed as="span">have passed</Sealed></h2>
           <div className="hw-table" role="region" aria-label="Runs on Cloud Run" tabIndex={0}>
             <table>
               <thead><tr><th scope="col">24 Dec 2026</th><th scope="col">p95 before</th><th scope="col">p95 after</th><th scope="col">Took</th><th scope="col">Model calls</th><th scope="col">Model spend, at the price ceiling</th></tr></thead>
               <tbody>
-                <tr><th scope="row">First run</th><td>356 ms</td><td>56 ms</td><td>3 min 47 s</td><td>16</td><td>$0.023</td></tr>
-                <tr><th scope="row">Second run</th><td>356 ms</td><td>57 ms</td><td>4 min 53 s</td><td>20</td><td>$0.029</td></tr>
+                <tr><th scope="row">First run</th><td><Sealed as="span">356 ms</Sealed></td><td><Sealed as="span">56 ms</Sealed></td><td>3 min 47 s</td><td>16</td><td>$0.023</td></tr>
+                <tr><th scope="row">Second run</th><td><Sealed as="span">356 ms</Sealed></td><td><Sealed as="span">57 ms</Sealed></td><td>4 min 53 s</td><td>20</td><td>$0.029</td></tr>
               </tbody>
             </table>
           </div>
           <p>One example pack, two runs: this shows the path works end to end, not how often it passes. Both were graded the old way, with the patched code in one sandbox with the hidden check. Only the example pack has been run.</p>
-          <div className="actions"><a className="btn" href="/run/">Open a recorded run</a><a className="btn btn-line" href="/threat-model/">Read the threat model</a></div>
+          <div className="actions"><a className="btn" href="/run/">Open a recorded local run</a><a className="btn btn-line" href="/threat-model/">Read the threat model</a></div>
         </div>
       </section>
     </Shell>

@@ -21,7 +21,7 @@ const lines = JSON.stringify(task, null, 2).split('\n').map((text) => {
 
 const PARTS = [
   ['goal', 'Goal', <p className="lead">{task.goal}</p>],
-  ['repo', 'Repository', <><p className="tp-big"><code>{task.repo?.path}/</code></p><p>A path beside the file, or a URL and a ref. It reaches the agents on a work branch with no remote, so nothing can be pushed.</p></>],
+  ['repo', 'Repository', <><p className="tp-big"><code>{task.repo?.path}/</code></p><p>A git repo in a folder inside the pack. A URL and a ref is not supported yet. Agents get a copy with no remote, so nothing can be pushed.</p></>],
   ['protected', 'Protected paths', <><ul className="tp-chips">{(task.protected ?? []).map((p) => <li key={p}><code>{p}</code></li>)}</ul><p>The agents may not change these.</p></>],
   ['dev_command', 'Dev check', <><pre className="tp-cmd"><code>{task.dev_command}</code></pre><p>Visible to agents. They may run it as they work.</p></>],
   ['check', 'Final check', null],
@@ -32,7 +32,7 @@ const PARTS = [
 function FinalCheck({ agent, closed, setClosed }) {
   return (
     <div className="tp-final on-paper">
-      <p><b>Hidden from agents.</b> Sealed: its command is left out of the file on this page, too.</p>
+      <p><b>Hidden from agents.</b> Its command and the bar are withheld. In a minikube run the agents are told the metric and the direction.</p>
       <dl>
         {[['Metric', METRIC[check.metric] ?? check.metric ?? '–'], ['Direction', DIRECTION[check.direction] ?? check.direction ?? '–'], ['Minimum gain', pct(check.min_gain)]].map(([k, v]) => (
           <div key={k}><dt>{k}</dt><dd><Sealed closed={closed}>{v}</Sealed></dd></div>
@@ -73,9 +73,9 @@ export default function TaskPack() {
     <Shell active="task-pack">
       <section className="on-petrol">
         <div className="wrap page-top">
-          <h1 className="display">One file sets the whole job.</h1>
+          <h1 className="display">One folder describes the job.</h1>
           <div className="tp-sub">
-            <p className="lead">Task pack: <code>{task.name}</code>. The goal, what is off limits, how long and how much, and a final check the agents never get to read.</p>
+            <p className="lead">Task pack: <code>{task.name}</code>. The goal, what is off limits, how long and how many model calls, and a final check the agents never get to read.</p>
             <div className="actions"><button type="button" className="btn" disabled>Submit from web</button><Status kind="planned" /></div>
           </div>
         </div>
@@ -83,7 +83,7 @@ export default function TaskPack() {
       <section className="tp-body on-glass">
         <div className="wrap tp-grid">
           <div className="tp-file on-petrol on-deep" ref={file} aria-label="Task pack data">
-            <p className="tp-file-head"><b>task.json</b><span className="mute">Read only. Final check command omitted.</span></p>
+            <p className="tp-file-head"><b>Simplified from task.json</b><span className="mute">Final check and service commands omitted.</span></p>
             <pre><code>{lines.map((l, i) => (
               // eslint-disable-next-line react/no-array-index-key
               <span key={i} className={`${l.key === on ? 'is-on' : ''} ${hidden && l.key === 'check' ? 'is-hid' : ''}`} aria-hidden={(hidden && l.key === 'check') || undefined}>{l.text}{'\n'}</span>

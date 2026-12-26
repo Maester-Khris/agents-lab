@@ -95,7 +95,7 @@ function Commands() {
   const [copied, setCopied] = useState(false);
   const text = [
     `git clone ${site.repoUrl} agents-lab`,
-    'cd agents-lab/examples/llm-chat-blocking && ./setup.sh',
+    'cd agents-lab/examples/llm-chat-blocking && bash setup.sh',
     'cd repo && git apply ~/Downloads/request-path.patch',
   ].join('\n');
   const copy = async () => { try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { /* the text can still be selected */ } };
