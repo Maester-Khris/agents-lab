@@ -485,3 +485,107 @@ def test_a_cell_lost_on_the_candidate_run_is_an_error_not_a_shared_run(tmp_path,
     code, result = world.run("--repeats", "1")
     assert len(calls) == 2
     assert (code, result["verdict"], result["reason"], result["isolation"]) == (2, "error", "gone", "separate"), result
+
+
+@pytest.fixture
+def scratch(tmp_path, monkeypatch):
+    """Where grading keeps its copies, so that a test can see what it leaves behind."""
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    monkeypatch.setattr(verdict.tempfile, "tempdir", str(folder))
+    yield folder
+    subprocess.run(["chmod", "-R", "u+rwX", str(tmp_path)], check=True)
+    subprocess.run(["rm", "-rf", "--", str(tmp_path)], check=True)  # pytest cannot delete a tree this deep
+
+
+def adds(path, mode="100644", line="x"):
+    """A patch that adds one file, or with mode 160000 one submodule, which leaves an empty folder."""
+    return (f"diff --git a/{path} b/{path}\nnew file mode {mode}\n--- /dev/null\n+++ b/{path}\n"
+            f"@@ -0,0 +1 @@\n+{line}\n")
+
+
+def long_path(scratch):
+    """A file git can write from inside the repo, whose folder a full path reaches and which it does not."""
+    room = 4090 - len(f"{scratch}/verdict-alpha-12345678/cand/tests/")
+    folders = ["x" * 200] * (room // 201)
+    return "/".join(["tests", *folders, "x" * (room % 201 or 1), "y" * 30])
+
+
+@pytest.mark.parametrize("extra", [
+    lambda scratch: adds("d/" * 1500 + "f"),
+    lambda scratch: adds("d/" * 1500 + "s", "160000", "Subproject commit " + "1" * 40),
+    lambda scratch: adds(long_path(scratch)),  # in a protected folder, where it must not go unseen
+], ids=["file", "submodule", "long-path"])
+def test_a_patch_too_deep_to_work_with_fails(tmp_path, scratch, extra):
+    world = World(tmp_path)
+    folder = world.lane({"value.txt": "80\n"})
+    with (folder / "final.patch").open("a") as patch:
+        patch.write(extra(scratch))
+    code, result = world.run()
+    assert (code, result["verdict"]) == (1, "fail"), result
+    assert "too deeply" in result["reason"]
+    assert not list(scratch.iterdir())
+
+
+# Far too deep for a recursive delete, with a folder nobody may list and a link that leads out of the copy.
+BUILD = """cd repo 2>/dev/null
+i=0
+while [ $i -lt 1500 ]; do mkdir d && cd d || exit 1; i=$((i+1)); done
+ln -s {outside} out
+mkdir -p shut/in && chmod 0 shut
+"""
+
+
+@pytest.mark.parametrize("value, code, says", [("80\n", 0, "pass"), ("95\n", 1, "fail")])
+def test_a_tree_the_checks_leave_behind_changes_no_verdict(tmp_path, scratch, value, code, says):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside.chmod(0o500)
+    world = World(tmp_path, command="test ! -f repo/build.sh || sh repo/build.sh; python hidden/score.py")
+    spec = json.loads((world.pack / "task.json").read_text())
+    spec["check"]["dev"]["command"] = "test ! -f build.sh || sh build.sh"
+    (world.pack / "task.json").write_text(json.dumps(spec))
+    world.lane({"value.txt": value, "build.sh": BUILD.format(outside=outside)})
+    got, result = world.run()
+    assert (got, result["verdict"]) == (code, says), result
+    assert not list(scratch.iterdir())
+    assert outside.stat().st_mode & 0o777 == 0o500  # the clean-up did not follow the link
+
+
+def test_a_deep_folder_where_the_verdict_goes_does_not_stop_it(tmp_path, scratch):
+    world = World(tmp_path)
+    folder = world.lane({"value.txt": "80\n"})
+    subprocess.run(["sh", "-c", "mkdir verdict.json && cd verdict.json && "
+                    "i=0; while [ $i -lt 1500 ]; do mkdir d && cd d || exit 1; i=$((i+1)); done"],
+                   cwd=folder, check=True)
+    code, result = world.run()
+    assert (code, result["verdict"]) == (0, "pass")
+
+
+@pytest.mark.parametrize("last", [
+    "[" * 100_000, '{"ok": true, "score": ' + "1" * 5000 + "}", '{"ok": true, "score": 1' + "0" * 400 + "}",
+], ids=["too-deep", "too-many-digits", "too-big-for-a-float"])
+def test_output_that_cannot_be_read_is_no_result(last):
+    """Candidate code prints it, in a pack whose check shares its sandbox."""
+    assert verdict._parse_metric_output(f"noise\n{last}\n", "score") is None
+
+
+@pytest.mark.parametrize("line", ["[" * 100_000, "1" * 5000], ids=["too-deep", "too-many-digits"])
+def test_a_log_line_that_cannot_be_read_is_skipped(tmp_path, line):
+    world = World(tmp_path)
+    log = world.lane({"value.txt": "80\n"}) / ".agent-state/segments.jsonl"
+    log.write_text(line + "\n" + log.read_text())
+    code, result = world.run()
+    assert (code, result["verdict"]) == (0, "pass"), result
+
+
+def test_a_path_that_only_just_fits_still_gets_a_verdict(tmp_path, scratch):
+    """The copies the checks run on have longer names than the one the patch is applied to."""
+    world = World(tmp_path)
+    folder = world.lane({"value.txt": "80\n"})
+    room = 4095 - len(f"{scratch}/verdict-alpha-12345678/cand/")
+    with (folder / "final.patch").open("a") as patch:
+        patch.write(adds("/".join([*["x" * 200] * (room // 201), "y" * (room % 201 or 1)])))
+    code, result = world.run()
+    assert (code, result["verdict"]) == (1, "fail"), result
+    assert not list(scratch.iterdir())
