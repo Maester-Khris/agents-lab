@@ -8,7 +8,7 @@ import run from '../data/run.json';
 import './Landing.css';
 
 const BUILT = ['Task packs', 'Director and researchers, locally or in a Cloud Run job', 'Caps', 'Event log, in memory or Firestore', 'Dev check', 'Final verdict', 'Grading apart from the hidden check, for tasks that start a service'];
-const PLANNED = ['Sandbox image per task', 'Memory limits for patched code', 'Resuming a cloud run', 'Tracing', 'Budget halt', 'CI'];
+const PLANNED = ['Sandbox image per task', 'Memory limits for patched code', 'Resuming a Cloud Run job', 'Tracing', 'Budget halt', 'CI'];
 
 const whole = (n) => (n === null || n === undefined ? '–' : ms(Math.round(n), 0));
 const show = (n) => (n === null || n === undefined ? '–' : n);
@@ -58,7 +58,7 @@ function Receipt() {
         <li>{show(run.totals?.model_calls)} of {show(run.caps?.max_model_calls)} model calls</li>
         <li>counted cost {usd(run.totals?.spent_micro_usd)} of {usd(run.caps?.max_micro_usd)}</li>
       </ul>
-      <p className="receipt-note">One run on an example task, free model. A pass proves only what the checks test.</p>
+      <p className="receipt-note">One run on an example task, free model, graded before the service and the hidden check were separated. A pass proves only what the checks test.</p>
     </a>
   );
 }
@@ -95,7 +95,7 @@ function Flow() {
               <div className="muted">Sealed envelope</div>
             </div>
           </div>
-          <span className="phone-link">↓ read only by the verifier</span>
+          <span className="phone-link">↓ used only at grading</span>
         </div>
       </div>
       <div className="flow-join" aria-hidden="true">
