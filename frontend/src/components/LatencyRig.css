@@ -1,0 +1,14 @@
+.rig { display: grid; gap: 26px; min-width: 0; }
+.rig-row { display: grid; gap: 8px; transition: opacity .2s; }
+.rig-label { font-weight: 560; }
+.rig-label .mute { font-weight: 400; margin-left: .3em; }
+.rig-line { display: grid; grid-template-columns: minmax(0, 1fr) 4.4em; align-items: center; gap: 20px; font-size: clamp(1.6rem, 2.2vw, 2.1rem); }
+.rig-num { font-weight: 580; font-stretch: 107%; letter-spacing: -.03em; line-height: 1.5; text-align: right; white-space: nowrap; }
+.rig-num small { font-size: .6em; letter-spacing: 0; font-weight: 500; color: var(--mute); }
+.rig-track { background: color-mix(in srgb, var(--fg) 7%, transparent); border-radius: 4px; }
+.rig-bar { position: relative; height: 34px; width: calc(var(--share) * 100%); border-radius: 4px; background: repeating-linear-gradient(90deg, #0f5a62 0 11px, #1a7276 15px, #0f5a62 18px); }
+.rig-after .rig-bar { background: repeating-linear-gradient(90deg, #ff7a1f 0 11px, #ffa869 15px, #ff7a1f 18px); }
+.rig-bar i { position: absolute; left: 0; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--fg); box-shadow: 0 0 0 2px var(--bg); opacity: 0; }
+.rig-foot { display: flex; align-items: center; gap: 14px 24px; flex-wrap: wrap; margin-top: 6px; }
+.rig-foot p { max-width: 44em; flex: 1 1 280px; }
+.rig:has(.is-on) .rig-row:not(.is-on) { opacity: .5; }

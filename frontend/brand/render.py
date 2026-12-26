@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render the icons, favicon and preview cards into public/.
 
-Needs google-chrome (headless) and Pillow. Card numbers come from src/data/run.json,
+Needs google-chrome (headless), Pillow and `npm install` (for the font). brand/wall.jpg is a still of the home page scene. Card numbers come from src/data/run.json,
 the site name from site.config.js. Run from anywhere: python3 brand/render.py
 """
 import json
@@ -17,7 +17,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 BRAND = ROOT / "brand"
 PUBLIC = ROOT / "public"
-INDIGO = "#3B3FD8"
+FONT = ROOT / "node_modules/@fontsource-variable/mona-sans/files/mona-sans-latin-standard-normal.woff2"
+PETROL = "#062A2E"
 MAX_CARD_BYTES = 300 * 1024
 
 
@@ -84,7 +85,7 @@ def squeeze(path):
     """Keep a card under the size limit by reducing colours if needed."""
     if path.stat().st_size <= MAX_CARD_BYTES:
         return
-    img = Image.open(path).convert("RGB").quantize(colors=64)
+    img = Image.open(path).convert("RGB").quantize(colors=256)
     img.save(path, optimize=True)
     if path.stat().st_size > MAX_CARD_BYTES:
         sys.exit(f"{path.name} is still over {MAX_CARD_BYTES} bytes")
@@ -95,13 +96,15 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         shutil.copy(BRAND / "logo.svg", tmp / "logo.svg")
+        shutil.copy(BRAND / "wall.jpg", tmp / "wall.jpg")
+        shutil.copy(FONT, tmp / "mona-sans.woff2")
 
-        # Icons: rounded logo on transparent, full-bleed indigo for apple, padded for maskable.
+        # Icons: rounded logo on transparent, full-bleed petrol for apple, padded for maskable.
         chrome_shot(icon_page(tmp, "i192", 192, 1.0, "transparent"), PUBLIC / "icon-192.png", 192, 192, True)
         chrome_shot(icon_page(tmp, "i512", 512, 1.0, "transparent"), PUBLIC / "icon-512.png", 512, 512, True)
-        chrome_shot(icon_page(tmp, "i180", 180, 1.0, INDIGO), PUBLIC / "apple-touch-icon.png", 180, 180)
+        chrome_shot(icon_page(tmp, "i180", 180, 1.0, PETROL), PUBLIC / "apple-touch-icon.png", 180, 180)
         # Maskable: logo inside the central 60% safe zone, background filled edge to edge.
-        chrome_shot(icon_page(tmp, "m512", 512, 0.6, INDIGO), PUBLIC / "icon-maskable-512.png", 512, 512)
+        chrome_shot(icon_page(tmp, "m512", 512, 0.6, PETROL), PUBLIC / "icon-maskable-512.png", 512, 512)
 
         # favicon.ico from sharp renders at 16 and 32 (larger render, downscaled by Pillow).
         chrome_shot(icon_page(tmp, "f64", 64, 1.0, "transparent"), tmp / "f64.png", 64, 64, True)

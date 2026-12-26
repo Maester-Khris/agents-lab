@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 PAGES = ["index.html", "runs/index.html", "run/index.html", "verdict/index.html",
-         "task-pack/index.html", "decisions/index.html"]
+         "task-pack/index.html", "decisions/index.html",
+         "how-it-works/index.html", "threat-model/index.html"]
 OG_PROPS = ["og:title", "og:type", "og:description", "og:url", "og:image",
             "og:image:width", "og:image:height", "og:image:alt"]
 ICONS = {"favicon.ico": None, "icon.svg": None, "apple-touch-icon.png": (180, 180),

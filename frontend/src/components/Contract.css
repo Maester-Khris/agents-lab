@@ -1,0 +1,23 @@
+.ct { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 88px); align-items: center; }
+.ct-line { font-size: clamp(1.8rem, 3vw, 2.95rem); line-height: 1.24; letter-spacing: -.03em; font-stretch: 107%; font-weight: 560; color: var(--mute); text-wrap: wrap; }
+.ct-line a { text-decoration: none; color: var(--fg); background: linear-gradient(var(--line), var(--line)) 0 100% / 100% 2px no-repeat; }
+.ct-line a:hover { background-image: linear-gradient(var(--fg), var(--fg)); }
+.ct-line a[aria-expanded='true'] { background-image: linear-gradient(var(--accent), var(--accent)); background-size: 100% 3px; }
+.ct-panels { display: grid; min-width: 0; }
+.ct-panels section { grid-area: 1 / 1; display: grid; gap: 20px; align-content: center; opacity: 0; transform: translateY(12px); visibility: hidden; transition: opacity .3s, transform .45s var(--out), visibility .3s; }
+.ct-panels section.is-on { opacity: 1; transform: none; visibility: visible; }
+.ct-panels p { max-width: 36em; }
+.ct-file { background: var(--petrol-900); color: #cfe5e2; border-radius: 12px; padding: 24px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+.ct-file b { color: var(--sodium-soft); font-weight: 400; }
+.ct-caps { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.ct-caps li { background: var(--raise); padding: 18px 20px; }
+.ct-caps b { display: block; font-size: 1.8rem; line-height: 1.2; letter-spacing: -.03em; font-stretch: 107%; font-weight: 580; }
+.ct-caps span { color: var(--mute); }
+.ct-box { border-radius: 12px; padding: 20px; background: var(--petrol-900); color: #e9f5f3; }
+.ct-box p { color: #9dbdbb; margin-bottom: 16px; }
+.ct-box ol { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
+.ct-box li { position: relative; padding: 16px; border-radius: 8px; background: #0f4b52; min-height: 104px; display: flex; flex-direction: column; justify-content: flex-end; line-height: 1.35; }
+.ct-box li + li::before { content: '→'; position: absolute; left: -34px; width: 34px; text-align: center; top: calc(50% - .7em); color: var(--sodium-soft); }
+.ct-verdict { display: flex; gap: 18px; align-items: baseline; font-size: 1.8rem; letter-spacing: -.02em; }
+.ct-verdict .mute { font-size: 1.05rem; letter-spacing: 0; }
+@media (max-width: 860px) { .ct { grid-template-columns: minmax(0, 1fr); } .ct-panels section { align-content: start; } .ct-box ol { gap: 28px; } .ct-box li + li::before { left: -28px; width: 28px; } .ct-box li { padding: 14px; } }

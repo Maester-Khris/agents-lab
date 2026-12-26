@@ -1,0 +1,17 @@
+.h-stack { display: grid; gap: clamp(28px, 3vw, 44px); }
+.h-stack > .gc { width: 100%; }
+.h-intro .small { margin-top: 12px; }
+.h-intro .lead, .h-intro .small, .h-note { max-width: 46em; }
+.h-gain { display: grid; gap: 18px; justify-items: start; }
+.h-gain p { font-size: 1.1rem; } .h-gain p .sealed { margin-left: .4em; }
+.h-gain .title { max-width: 13em; }
+
+.h-state-head { display: grid; gap: 24px; }
+.h-state { display: grid; grid-template-columns: 1fr 1fr; gap: 40px clamp(28px, 4vw, 64px); }
+.h-state h3 { display: flex; justify-content: space-between; padding-bottom: 14px; border-bottom: 2px solid var(--pass); }
+.h-state h3 .num { font-weight: 480; }
+.h-planned h3 { border-bottom: 2px dashed color-mix(in srgb, var(--mute) 70%, transparent); }
+.h-state li { display: grid; grid-template-columns: 1em minmax(0, 1fr); gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 1.04rem; line-height: 1.45; }
+.h-state li svg { width: 1em; margin-top: .24em; color: var(--mute); }
+.h-built li svg { color: var(--pass); }
+@media (max-width: 620px) { .h-state { grid-template-columns: minmax(0, 1fr); } }

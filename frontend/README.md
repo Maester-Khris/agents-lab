@@ -1,11 +1,27 @@
 # Agent Lab site
 
 A static site that shows one recorded run: a landing page, the run, the verdict, a task pack, a list of runs and the
-design decisions. It has no server and no sign-in. Every number on a page comes from `src/data/*.json`.
+design decisions, plus how a run works and the threat model. It has no server and no sign-in. Every number about a
+recorded run comes from `src/data/*.json`. The two Cloud Run results on `/how-it-works/` are typed in from
+`docs/decisions.md`.
+
+## How it is built
+
+- One HTML file per page. `src/entries/` starts a page, `src/pages/` holds it. To add a page: a folder with an
+  `index.html`, an entry, a page, and a line in `PAGES` in `vite.config.js` and in `scripts/check_site.py`.
+- The build also renders each page to HTML, so the text is there before, and without, JavaScript.
+- `src/scene/glass.js` is the 3D wall on the home page (three.js). It loads after the text, only there. Without WebGL
+  a CSS version stays in its place; with reduced motion it draws one still frame.
+- `src/components/Sealed.jsx` wraps anything the agents are never shown. "View as: Agent" in the top bar puts a plate of
+  ribbed glass over it on every page. Wrap only the value, and leave its label outside, so the page still reads. It is a demonstration, not a secret: the text is in
+  the page.
+- Colours, type and the four grounds (`on-glass`, `on-paper`, `on-petrol`, `on-deep`) are in `src/styles/base.css`.
+  Orange is an accent, never a ground. Fonts are bundled from npm, so no page calls another host.
 
 ## Run it
 
 ```
+npm install        # once
 npm run dev        # local dev server
 npm run build      # writes dist/
 npm run preview    # serves dist/ locally
@@ -32,9 +48,10 @@ After new data, redraw the icons and the two preview cards, since their numbers 
 python3 brand/render.py
 ```
 
-This needs `google-chrome` (headless) and Pillow. It writes the icons, `favicon.ico` and `public/og/home.png` and
+This needs `npm install`, `google-chrome` (headless) and Pillow. It writes the icons, `favicon.ico` and `public/og/home.png` and
 `public/og/verdict.png` (1200x627, under 300 KB). Look at each PNG before you publish. Edit the logo in
-`brand/logo.svg` and `public/icon.svg`, and the card layout in `brand/og.html`.
+`brand/logo.svg` and `public/icon.svg`, and the card layout in
+`brand/og.html`. `brand/wall.jpg` is a still of the home page scene.
 
 ## Check before sharing
 

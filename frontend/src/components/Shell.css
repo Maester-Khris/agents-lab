@@ -1,0 +1,62 @@
+.skip { position: fixed; left: 12px; top: -80px; z-index: 60; background: var(--sodium); color: #1d0b00; padding: 12px 18px; border-radius: 8px; }
+.skip:focus { top: 12px; }
+
+/* The header takes its own room and is opaque, so it never sits on top of a page's words. */
+.top { position: sticky; top: 0; z-index: 50; border-bottom: 1px solid #d9fffa1f; view-transition-name: nav; }
+.nav { height: 63px; display: flex; align-items: center; gap: 32px; position: relative; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 640; font-stretch: 110%; letter-spacing: -.018em; text-decoration: none; font-size: 1.05rem; white-space: nowrap; }
+.mark { width: 26px; height: 26px; }
+.nav nav { display: flex; gap: 2px; margin-right: auto; align-self: stretch; }
+.nav nav a { display: flex; align-items: center; text-decoration: none; font-size: .94rem; font-weight: 480; padding: 0 12px; color: #b9d3d0; white-space: nowrap; }
+.nav nav a:hover { color: #fff; }
+.nav nav a[aria-current] { color: #fff; box-shadow: inset 0 -2px 0 var(--sodium); }
+.view-switch { display: flex; align-items: center; font-size: .88rem; }
+.view-label { color: #9dbdbb; padding-right: 10px; white-space: nowrap; }
+.view-switch button { min-height: 36px; padding: 0 14px; font-weight: 560; color: #c6dedb; box-shadow: inset 0 0 0 1px #d9fffa33; }
+.view-switch button:first-of-type { border-radius: 8px 0 0 8px; }
+.view-switch button:last-of-type { border-radius: 0 8px 8px 0; margin-left: -1px; }
+.view-switch button[aria-pressed='true'] { background: var(--glass-50); color: #06201f; }
+.view-switch button[aria-pressed='true']:last-child { background: var(--sodium); color: #1d0b00; }
+.menu-btn { display: none; font-weight: 560; min-height: 42px; padding: 0 12px; }
+
+.agent-line { height: 40px; display: flex; align-items: center; border-top: 1px solid #d9fffa1f; color: #cfe5e2; font-size: .9rem; background: linear-gradient(var(--sodium), var(--sodium)) 0 0 / 100% 2px no-repeat #0a2a2e; }
+.agent-line p { width: 100%; white-space: nowrap; }
+.agent-line b { color: var(--sodium-soft); font-weight: 600; }
+.agent-line button { font-weight: 600; text-decoration: underline; text-underline-offset: .2em; margin-left: .5em; min-height: 36px; }
+
+.foot { border-top: 1px solid var(--line); }
+.foot-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px 80px; align-items: center; padding-block: clamp(52px, 5.6vw, 88px) 28px; }
+.foot-line { max-width: 24em; font-size: clamp(1.4rem, 1.9vw, 1.9rem); line-height: 1.22; }
+.foot-links { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 28px; border-top: 1px solid var(--line); padding-top: 22px; margin-top: clamp(12px, 2vw, 32px); font-size: .94rem; }
+.foot-links li:first-child { margin-right: auto; }
+.foot-links a { color: var(--mute); text-decoration: none; padding: 8px 0; }
+.foot-links a:not(.brand) { display: inline-block; }
+.foot-links .brand { color: var(--fg); }
+.foot-links a:hover { color: var(--fg); }
+
+@media (max-width: 1120px) {
+  .menu-btn { display: block; margin-right: -12px; }
+  .nav { gap: 12px; }
+  .view-switch { margin-left: auto; }
+  .nav nav {
+    position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; gap: 0; padding: 8px var(--gutter) 18px; margin: 0;
+    background: var(--petrol-950); border-bottom: 1px solid #d9fffa1f; box-shadow: 0 30px 60px -20px #000c; visibility: hidden; opacity: 0; transition: opacity .2s, visibility .2s; z-index: 2;
+  }
+  .is-open .nav nav { visibility: visible; opacity: 1; }
+  .nav nav a { font-size: 1.1rem; font-weight: 540; padding: 14px 0; border-bottom: 1px solid #d9fffa1a; }
+  .nav nav a:last-child { border: 0; }
+  .nav nav a[aria-current] { box-shadow: none; color: var(--sodium-soft); }
+  .foot-in { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) { .agent-long { display: none; } .foot-links li:first-child { flex: 1 0 100%; } }
+@media (max-width: 520px) {
+  .view-label { display: none; }
+  .view-switch button { padding: 0 11px; }
+  .brand { gap: 8px; font-size: .98rem; }
+  .agent-line { font-size: .8rem; }
+}
+@media (max-width: 380px) {
+  .nav { gap: 6px; } .view-switch button { padding: 0 8px; } .menu-btn { padding: 0 8px; margin-right: -8px; }
+  .agent-line { font-size: .74rem; }
+  .agent-line button { margin-left: .2em; }
+}
