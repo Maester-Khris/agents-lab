@@ -7,8 +7,8 @@ import site from '../../site.config.js';
 import run from '../data/run.json';
 import './Landing.css';
 
-const BUILT = ['Task packs', 'Director and researchers running locally', 'Caps', 'Event log', 'Dev check', 'Final verdict'];
-const PLANNED = ['Cloud deployment', 'Persistent run history', 'Separate verifier'];
+const BUILT = ['Task packs', 'Director and researchers, locally or in a Cloud Run job', 'Caps', 'Event log, in memory or Firestore', 'Dev check', 'Final verdict', 'Grading apart from the hidden check, for tasks that start a service'];
+const PLANNED = ['Sandbox image per task', 'Memory limits for patched code', 'Resuming a cloud run', 'Tracing', 'Budget halt', 'CI'];
 
 const whole = (n) => (n === null || n === undefined ? '–' : ms(Math.round(n), 0));
 const show = (n) => (n === null || n === undefined ? '–' : n);
@@ -110,7 +110,7 @@ function Flow() {
         <Badge tone="fail">FAIL</Badge>
       </div>
       <figcaption className="flow-caption">
-        Candidate code shares the sandbox with the hidden check; a separate verifier is planned.
+        For a task that starts a service, the patched service and the hidden check run in separate sandboxes. Other tasks still share one.
       </figcaption>
     </figure>
   );
@@ -121,7 +121,7 @@ export default function Landing() {
     <Layout active={null}>
       <section className="hero">
         <div className="hero-text">
-          <span className="early">Early build · runs locally</span>
+          <span className="early">Early build · runs locally or on Cloud Run</span>
           <h1>The agents don&rsquo;t grade their own work.</h1>
           <p className="lead">
             Agent Lab runs research agents on your code under hard caps, then grades the result with a check they
