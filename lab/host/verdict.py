@@ -47,6 +47,8 @@ REASON_LIMIT, CHANGED_LIMIT, PATH_LIMIT = 4_000, 100, 500
 FILE_LIMIT = 256 * 1024 * 1024
 # Folders above a file of a repo to be graded. Copying a tree recurses, and dies well short of what a patch can write.
 DEPTH_LIMIT = 100
+# A folder's path inside such a repo, in bytes: the copies made of it have longer names, and a path has to fit in 4095.
+FOLDER_PATH_LIMIT = 2048
 # Where the sandbox's Python may be, first match wins: the python:slim image keeps it in /usr/local/bin.
 PYTHON_PATHS = ("/usr/bin/python3", "/usr/local/bin/python3")
 # By machine: seccomp's name for its own calls, and the numbers of add_key, request_key and keyctl.
@@ -119,7 +121,7 @@ def _has_recorded_work(folder_fd: int) -> tuple[bool, str]:
             continue
         try:
             entry = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # also a number with too many digits, and nesting too deep to read
             continue
         if not isinstance(entry, dict):
             continue
@@ -419,16 +421,20 @@ def _parse_metric_output(stdout: str, metric: str) -> float | None:
         return None
     try:
         obj = json.loads(lines[-1])
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(obj, dict) or obj.get("ok") is not True:
         return None
     if metric not in obj:
         return None
     val = obj[metric]
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
-    return float(val)
+    try:
+        number = float(val)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _run_final_once(
@@ -489,13 +495,14 @@ def _raise(error: OSError) -> None:
 def _files(repo: Path) -> dict[str, tuple[int, bytes]]:
     """Every file and symlink outside .git, by path: its mode and its bytes or link target.
 
-    A tree nested past DEPTH_LIMIT, or holding a path too long to open, is an OSError with ENAMETOOLONG: a folder left
-    out of the list would be a change nobody checked.
+    A tree nested past DEPTH_LIMIT, or with a folder path past FOLDER_PATH_LIMIT or too long to open, is an OSError with
+    ENAMETOOLONG: a folder left out of the list would be a change nobody checked.
     """
     found: dict[str, tuple[int, bytes]] = {}
     for folder, dirs, names in os.walk(repo, onerror=_raise):
-        if folder.count(os.sep) - str(repo).count(os.sep) > DEPTH_LIMIT:
-            raise OSError(errno.ENAMETOOLONG, f"more than {DEPTH_LIMIT} folders deep", folder)
+        if (folder.count(os.sep) - str(repo).count(os.sep) > DEPTH_LIMIT
+                or len(os.fsencode(folder)) - len(os.fsencode(repo)) > FOLDER_PATH_LIMIT):
+            raise OSError(errno.ENAMETOOLONG, "folders too deep or too long", folder)
         if Path(folder) == repo and ".git" in dirs:
             dirs.remove(".git")
         for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:

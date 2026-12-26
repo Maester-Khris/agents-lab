@@ -203,4 +203,6 @@ service's. It was older than the change above.
 - The minikube director read the pack's own `task.json`, with the final command, the bar and `serve`, and its notes
   reach the researchers. It now gets the files the researchers get, and no other file of the pack folder.
 - A very deep folder tree ended grading with no verdict: `shutil.rmtree` and `shutil.copytree` recurse. Copies are now
-  deleted with `rm`, and a patch that nests more than 100 folders, or makes a path too long to read, fails.
+  deleted with `rm`, and a patch that nests more than 100 folders, or makes a folder path over 2048 bytes, fails.
+- Output or a log line that is too deeply nested, or holds a number too long or too big to read, also ended grading
+  with no verdict. It now counts as unreadable.
