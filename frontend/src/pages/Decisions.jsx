@@ -11,7 +11,7 @@ const DECISIONS = [
   },
   {
     title: 'bwrap first, Cloud Run sandbox later.',
-    text: 'Shortest path to a verified verdict. Price: candidate code shares the sandbox with the hidden check.',
+    text: 'Shortest path to a verified verdict. Price then: candidate code shared the sandbox with the hidden check. A task that starts a service is now graded with the two apart; other tasks still share one.',
     badge: { tone: 'pass', label: 'Built' },
   },
   {
@@ -20,7 +20,7 @@ const DECISIONS = [
     badge: { tone: 'planned', label: 'Planned' },
   },
   {
-    title: 'Never run candidate code in a sandbox without its own image.',
+    title: 'Never run candidate code in a Cloud Run sandbox without its own image.',
     text: 'Without one, a probe read a file planted in the job.',
     badge: { tone: 'budget', label: 'Rule' },
   },
@@ -36,9 +36,9 @@ const FIXES = [
 ];
 
 const LIMITS = [
-  'Candidate code shares the sandbox with the hidden check.',
+  'For a task that does not start a service, candidate code shares the sandbox with the hidden check.',
   'No memory or process limit.',
-  'The local run log is kept in memory.',
+  'By default, the local run log is kept in memory.',
   'Lanes run one after another.',
 ];
 

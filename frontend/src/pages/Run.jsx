@@ -149,7 +149,7 @@ function DirectorLog() {
           Verdict: {verdictWord ?? 'none recorded'}
         </DirectorRow>
       </ul>
-      <p className="muted small">The director calls no model yet.</p>
+      <p className="muted small">The director called no model in this run.</p>
     </section>
   );
 }
@@ -245,11 +245,11 @@ function Infrastructure() {
         <Card className="cloud">
           <div className="card-head">
             <h2 className="card-title">Cloud</h2>
-            <Badge tone="planned">Planned</Badge>
+            <Badge tone="pass">Built</Badge>
           </div>
           <p>
-            One Cloud Run job per run. What stays between runs: a database, an image registry, one secret and one
-            identity, set up once with Terraform.
+            This recorded run was local. The lab also runs as a Cloud Run job, one execution per run. What stays between
+            runs: the job, a database, an image registry, one secret and one identity, set up with Terraform.
           </p>
         </Card>
       </div>
