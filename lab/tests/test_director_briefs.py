@@ -42,7 +42,9 @@ def records(run):
 def record(run):
     """The one record of the briefs: finished, and before the first launch."""
     (event,) = records(run)
-    assert (event["step"], event["state"]) == (0, "done")
+    assert event["state"] == "done"
+    # The step of a call is 0; of a refusal, which made none, it is the reason.
+    assert event["step"] == (0 if event["kind"] == "model" else event["response"]["reason"])
     assert all(e["seq"] > event["seq"] for e in run.launches())
     return event
 

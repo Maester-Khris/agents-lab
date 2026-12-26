@@ -41,8 +41,12 @@ def _messages(task: dict) -> list[dict]:
             {"role": "user", "content": json.dumps({"goal": _cut(task["goal"], _TEXT_CHARS), "lanes": lanes})}]
 
 
-def _fallback(err: Exception) -> dict:
-    return {"briefs": {}, "fallback": True, "reason": f"{type(err).__name__}: {err}"[:_REASON_CHARS]}
+def _why(err: Exception) -> str:
+    return f"{type(err).__name__}: {err}"[:_REASON_CHARS]
+
+
+def _fallback(reason: str) -> dict:
+    return {"briefs": {}, "fallback": True, "reason": reason}
 
 
 def _read_reply(content: str, names: list[str]) -> dict:
@@ -59,7 +63,7 @@ def _read_reply(content: str, names: list[str]) -> dict:
             brief.encode()  # a lone surrogate cannot be sent to a model
         return {"briefs": briefs, "fallback": False, "reason": ""}
     except (ValueError, RecursionError) as err:
-        return _fallback(err)
+        return _fallback(_why(err))
 
 
 def _sparing(admit, task: dict):
@@ -81,13 +85,20 @@ def _event(store, run_id: str) -> dict | None:
     return next((e for e in store.events(run_id) if e["node"] == BRIEFS), None)
 
 
+def _close(store, run_id: str, event: dict, reason: str, fence: int) -> dict:
+    """Finish the record with the pack's briefs kept."""
+    choice = _fallback(reason)
+    store.finish(run_id, BRIEFS, event["step"], choice, cost_micro_usd=event["attempt_micro_usd"], fence=fence)
+    return choice
+
+
 async def _write_briefs(store, run: dict, config, *, fence: int, admit, clock) -> dict:
     """The record of the call: made and written down the first time, read after that."""
     run_id, task = run["run_id"], run["task"]
     event = _event(store, run_id)
     done = event is not None and event["state"] == "done"
-    if done and event["kind"] == "tool":  # no call was made
-        return event["response"]
+    if event is not None and event["kind"] == "tool":  # no call was made, and the event's step is why
+        return event["response"] if done else _close(store, run_id, event, event["step"], fence)
     try:
         for lane in task["lanes"]:  # the reply replaces the whole brief, so the director has to be shown all of it
             if len(lane["brief"]) > _TEXT_CHARS:
@@ -110,11 +121,12 @@ async def _write_briefs(store, run: dict, config, *, fence: int, admit, clock) -
             if "pointer" in event["response"]:
                 raise  # recorded but unreadable: a lane may already run with it, so the pack's brief would be wrong
             return event["response"]  # written, and only the store's answer was lost
-        if event is None:  # refused before any call: not a "model" event, which would use up a lane's call
-            event = store.begin(run_id, BRIEFS, 0, "tool", {"phase": "briefs", "called": False}, fence=fence)
-        choice = _fallback(err)
-        store.finish(run_id, BRIEFS, 0, choice, cost_micro_usd=event["attempt_micro_usd"], fence=fence)
-        return choice
+        if event is None:
+            # Refused before any call: not a "model" event, which would use up a lane's call. The reason is its step, so
+            # that it is written together with the event and a kill cannot part them.
+            event = store.begin(run_id, BRIEFS, _why(err), "tool", {"phase": "briefs", "called": False}, fence=fence)
+            return _close(store, run_id, event, event["step"], fence)
+        return _close(store, run_id, event, _why(err), fence)
 
 
 async def lane_briefs(store, run: dict, config, *, fence: int, admit, clock=time.time) -> dict[str, str]:
