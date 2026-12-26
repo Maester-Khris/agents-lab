@@ -8,17 +8,21 @@ metrics reported by the agent.
 from __future__ import annotations
 
 import argparse
+import contextlib
 from dataclasses import dataclass
+import errno
 import json
 import math
 import os
 import posixpath
 from pathlib import Path
+import secrets
 import shlex
 import shutil
 import signal
 import stat
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -41,8 +45,14 @@ OUTPUT_TAIL = 1_000_000
 # Candidate code chooses what a verdict quotes, and the verdict is stored: keep it small.
 REASON_LIMIT, CHANGED_LIMIT, PATH_LIMIT = 4_000, 100, 500
 FILE_LIMIT = 256 * 1024 * 1024
+# Folders above a file of a repo to be graded. Copying a tree recurses, and dies well short of what a patch can write.
+DEPTH_LIMIT = 100
+# A folder's path inside such a repo, in bytes: the copies made of it have longer names, and a path has to fit in 4095.
+FOLDER_PATH_LIMIT = 2048
 # Where the sandbox's Python may be, first match wins: the python:slim image keeps it in /usr/local/bin.
 PYTHON_PATHS = ("/usr/bin/python3", "/usr/local/bin/python3")
+# By machine: seccomp's name for its own calls, and the numbers of add_key, request_key and keyctl.
+KEYRING_CALLS = {"x86_64": (0xC000003E, (248, 249, 250)), "aarch64": (0xC00000B7, (217, 218, 219))}
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -111,7 +121,7 @@ def _has_recorded_work(folder_fd: int) -> tuple[bool, str]:
             continue
         try:
             entry = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # also a number with too many digits, and nesting too deep to read
             continue
         if not isinstance(entry, dict):
             continue
@@ -131,8 +141,9 @@ def _write_verdict_file(folder: Path, payload: dict) -> None:
             os.unlink("verdict.json", dir_fd=folder_fd)
         except FileNotFoundError:
             pass
-        except IsADirectoryError:
-            shutil.rmtree(folder / "verdict.json")
+        except IsADirectoryError:  # moved aside, not deleted: nothing inside it can get in the way
+            os.rename("verdict.json", f"verdict.json.{secrets.token_hex(8)}", src_dir_fd=folder_fd,
+                      dst_dir_fd=folder_fd)
         fd = os.open(
             "verdict.json",
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -146,6 +157,23 @@ def _write_verdict_file(folder: Path, payload: dict) -> None:
             os.close(fd)
     finally:
         os.close(folder_fd)
+
+
+def _remove_tree(path: Path) -> None:
+    """Delete a tree that a patch or candidate code may have shaped. shutil.rmtree recurses, so a deep one kills it,
+    `ignore_errors` or not; chmod and rm do not. What cannot be deleted is left: cleaning up never decides a verdict."""
+    for command in (["chmod", "-R", "u+rwX"], ["rm", "-rf"]):
+        subprocess.run([*command, "--", str(path)], capture_output=True)
+
+
+@contextlib.contextmanager
+def _scratch(label: str):
+    """A temporary folder for grading. Not TemporaryDirectory, which cleans up with shutil.rmtree."""
+    path = Path(tempfile.mkdtemp(prefix=f"verdict-{label}-"))
+    try:
+        yield path
+    finally:
+        _remove_tree(path)
 
 
 def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
@@ -187,12 +215,43 @@ def off_limits(pack, path: str, *, existing: bool = False) -> bool:
     return False
 
 
+def _keyring_filter() -> bytes:
+    """A seccomp program, for bwrap's `--seccomp`, under which add_key, request_key and keyctl do not exist.
+
+    bwrap leaves the kernel's keyrings open: a command would get the caller's session keyring, and the user keyrings
+    answer to ids of their own. Calls made for another kind of machine, such as 32-bit ones, are all refused, as their
+    numbers differ. A machine whose numbers are not known here gets no sandbox at all.
+    """
+    machine = os.uname().machine
+    if machine not in KEYRING_CALLS:
+        raise SandboxUnavailableError(f"no system call numbers to close the kernel keyrings on {machine}")
+    arch, numbers = KEYRING_CALLS[machine]
+    load, equal, at_least, give = 0x20, 0x15, 0x35, 0x06  # BPF: load a word, jump if ==, jump if >=, return
+    deny = 4 + len(numbers) + 1  # the place of the last instruction
+    # What seccomp shows the program: the call's number at offset 0, and whose numbers those are at offset 4.
+    program = [(load, 0, 0, 4), (equal, 0, deny - 2, arch), (load, 0, 0, 0),
+               (at_least, deny - 4, 0, 0x40000000)]  # x86_64 has a second set of numbers up there (x32)
+    program += [(equal, deny - len(program) - i - 1, 0, number) for i, number in enumerate(numbers)]
+    program += [(give, 0, 0, 0x7FFF0000), (give, 0, 0, 0x00050000 | errno.ENOSYS)]  # allow; fail with ENOSYS
+    return b"".join(struct.pack("=HBBI", *instruction) for instruction in program)
+
+
+def _keyring_filter_fd() -> int:
+    """A descriptor bwrap reads the filter from; the caller closes it."""
+    program = _keyring_filter()
+    read, write = os.pipe()
+    os.write(write, program)  # far below what a pipe holds
+    os.close(write)
+    return read
+
+
 def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: str | None = None,
-                  share_net: bool = False) -> list[str]:
+                  share_net: bool = False, nests: bool = False) -> list[str]:
     """The one list of what a sandbox may see: bwrap's arguments to run `command` with `sh -c`.
 
     `repo` and `hidden` are the sources of /pack/repo and /pack/hidden. `share_net` keeps the network of the sandbox
-    this one is started in, so it is for a sandbox inside another one only.
+    this one is started in, so it is for a sandbox inside another one only. `nests` is for a sandbox that starts
+    others: they cannot mount a /proc of their own if a part of this one's is covered.
     """
     python = next((p for p in PYTHON_PATHS if os.path.exists(p)), PYTHON_PATHS[0])
     cmd = [
@@ -207,6 +266,8 @@ def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: 
         "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib64", "/lib64",
         "--proc", "/proc",
+        # /proc/keys names every key the caller may see, without any of the calls the filter refuses.
+        *(["--ro-bind", "/dev/null", "/proc/keys"] if not nests and os.path.exists("/proc/keys") else []),
         "--dev", "/dev",
         "--tmpfs", "/tmp",
         "--dir", "/tmp/bin",
@@ -234,6 +295,7 @@ def _run_sandboxed(
     *,
     timeout: float,
     hidden_dir: Path | None = None,
+    nests: bool = False,
 ) -> tuple[int, str, str, bool]:
     """Execute command inside a network-isolated bwrap sandbox.
 
@@ -242,7 +304,8 @@ def _run_sandboxed(
     # Read BWRAP at call time so tests can monkeypatch verdict.BWRAP. It is resolved here, because bwrap gets no PATH
     # of its own.
     hidden = str(hidden_dir.resolve()) if hidden_dir is not None and hidden_dir.is_dir() else None
-    cmd = _sandbox_argv(command, bwrap=shutil.which(BWRAP) or BWRAP, repo=str(repo_dir.resolve()), hidden=hidden)
+    cmd = _sandbox_argv(command, bwrap=shutil.which(BWRAP) or BWRAP, repo=str(repo_dir.resolve()), hidden=hidden,
+                        nests=nests)
     if hidden_dir is not None and hidden is None:
         cmd[cmd.index("--chdir") + 1] = "/pack"  # naming a hidden folder has always meant starting in /pack
 
@@ -251,11 +314,13 @@ def _run_sandboxed(
     # bwrap reports on its own descriptor, closed to the command: no "exit-code" record means the sandbox never started it.
     # It also gets no environment: it stays on as the sandbox's first process, where a command can read in /proc whatever
     # it was started with, keys included. `--clearenv` only clears what the command itself inherits.
+    # The keyring filter is inherited, so it also holds in the sandboxes this one starts.
+    seccomp = _keyring_filter_fd()
     status_read, status_write = os.pipe()
-    cmd[1:1] = ["--json-status-fd", str(status_write)]
+    cmd[1:1] = ["--json-status-fd", str(status_write), "--seccomp", str(seccomp)]
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                pass_fds=(status_write,), start_new_session=True, env={})
+                                pass_fds=(status_write, seccomp), start_new_session=True, env={})
     except BaseException as err:
         os.close(status_read)
         if isinstance(err, OSError):
@@ -263,6 +328,7 @@ def _run_sandboxed(
         raise
     finally:
         os.close(status_write)
+        os.close(seccomp)
 
     tails = [bytearray(), bytearray()]
     readers = [threading.Thread(target=_drain, args=pair, daemon=True)
@@ -307,7 +373,8 @@ def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeo
         "score": _sandbox_argv(score, bwrap=INNER_BWRAP, hidden="/pack/hidden", share_net=True),
     })
     command = f"python3 -I -c {shlex.quote(SUPERVISOR.read_text(encoding='utf-8'))} {shlex.quote(plan)}"
-    code, stdout, stderr, timed_out = _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir)
+    code, stdout, stderr, timed_out = _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir,
+                                                     nests=True)
     if timed_out:
         return CellRun(-1, "", "", True, None)
 
@@ -354,16 +421,20 @@ def _parse_metric_output(stdout: str, metric: str) -> float | None:
         return None
     try:
         obj = json.loads(lines[-1])
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(obj, dict) or obj.get("ok") is not True:
         return None
     if metric not in obj:
         return None
     val = obj[metric]
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
-    return float(val)
+    try:
+        number = float(val)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _run_final_once(
@@ -390,7 +461,7 @@ def _run_final_once(
             rc, stdout, stderr, timed_out = run.code, run.stdout, run.stderr, run.timed_out
             service_exit = run.service_exit
     finally:
-        shutil.rmtree(copy_dir, ignore_errors=True)
+        _remove_tree(copy_dir)
 
     if timed_out:
         return None, f"final check timed out after {timeout}s"
@@ -417,10 +488,21 @@ def _prepare_baseline(bundle: Path, base_sha: str, dest: Path) -> str | None:
     return None
 
 
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def _files(repo: Path) -> dict[str, tuple[int, bytes]]:
-    """Every file and symlink outside .git, by path: its mode and its bytes or link target."""
+    """Every file and symlink outside .git, by path: its mode and its bytes or link target.
+
+    A tree nested past DEPTH_LIMIT, or with a folder path past FOLDER_PATH_LIMIT or too long to open, is an OSError with
+    ENAMETOOLONG: a folder left out of the list would be a change nobody checked.
+    """
     found: dict[str, tuple[int, bytes]] = {}
-    for folder, dirs, names in os.walk(repo):
+    for folder, dirs, names in os.walk(repo, onerror=_raise):
+        if (folder.count(os.sep) - str(repo).count(os.sep) > DEPTH_LIMIT
+                or len(os.fsencode(folder)) - len(os.fsencode(repo)) > FOLDER_PATH_LIMIT):
+            raise OSError(errno.ENAMETOOLONG, "folders too deep or too long", folder)
         if Path(folder) == repo and ".git" in dirs:
             dirs.remove(".git")
         for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
@@ -504,8 +586,7 @@ def grade(
 ) -> dict:
     """Grade one patch against BASE. With final=False, stop after the dev check: the hidden check does not run."""
     min_gain = pack.check_final.min_gain
-    with tempfile.TemporaryDirectory(prefix=f"verdict-{label}-") as tmp:
-        tmp_path = Path(tmp)
+    with _scratch(label) as tmp_path:
         base_repo = tmp_path / "base"
         prep_err = _prepare_baseline(bundle, base_sha, base_repo)
         if prep_err is not None:
@@ -522,7 +603,16 @@ def grade(
             return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain)
 
         # Compared on disk, not through git: a patch's own .gitignore or .gitattributes must not decide what changed.
-        before, after = _files(base_repo), _files(cand_repo)
+        trees = []
+        for repo, what, outcome in ((base_repo, "BASE", "error"), (cand_repo, "final.patch", "fail")):
+            try:
+                trees.append(_files(repo))
+            except OSError as err:
+                if err.errno != errno.ENAMETOOLONG:
+                    raise
+                return _make_verdict(outcome, f"{what} nests folders too deeply or makes paths too long to check",
+                                     min_gain)
+        before, after = trees
         changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
         protected_hits = [p for p in changed if pack.is_repo_protected(p)]
@@ -552,7 +642,7 @@ def grade(
             except SandboxUnavailableError as err:
                 return _make_verdict("error", str(err), min_gain, changed=changed)
             finally:
-                shutil.rmtree(dev_copy, ignore_errors=True)
+                _remove_tree(dev_copy)
 
             if timed_out:
                 return _make_verdict(

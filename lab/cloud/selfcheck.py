@@ -27,7 +27,7 @@ CELL_PORT = 8000  # where the cell's probe answers, on the cell's own loopback
 
 # Runs inside the sandbox: what both probes ask, collected in `report`.
 COLLECT = """\
-import glob, json, os, socket, sys
+import ctypes, errno, glob, json, os, socket, sys
 planted, name, harness, targets, *cell = json.loads(sys.argv[1])
 
 def readable(path):
@@ -52,8 +52,21 @@ def reachable(host, port):
     except OSError:
         return False
 
+def keyrings_answer():
+    '''Whether the kernel takes add_key, request_key or keyctl. Asked with nothing, so no key is touched.'''
+    libc = ctypes.CDLL(None, use_errno=True)
+    numbers = {"x86_64": (248, 249, 250), "aarch64": (217, 218, 219)}[os.uname().machine]
+    return any(libc.syscall(number, 0, 0, 0, 0, 0) != -1 or ctypes.get_errno() != errno.ENOSYS for number in numbers)
+
+def opens(path):
+    try:
+        os.close(os.open(path, os.O_RDONLY))  # nothing is read
+        return True
+    except OSError:
+        return False
+
 report = {"file": readable(planted), "env": name in os.environ or any(map(holds_it, glob.glob("/proc/[0-9]*/environ"))),
-          "harness": readable(harness),
+          "harness": readable(harness), "keyrings": keyrings_answer(), "keylist": opens("/proc/keys"),
           "network": [reachable(host, port) for host, port in targets],
           "root": os.listdir("/"), "usr_readonly": bool(os.statvfs("/usr").f_flag & os.ST_RDONLY),
           "pid_ns": os.readlink("/proc/self/ns/pid"), "net_ns": os.readlink("/proc/self/ns/net")}
@@ -130,7 +143,8 @@ def _report(stdout: str, targets, *, cell: bool = False) -> dict | None:
     """The probe's report, or None unless it answers every question in the expected shape."""
     try:
         report = json.loads(stdout.splitlines()[-1])
-        answers = [report["file"], report["env"], report["harness"], report["usr_readonly"], *report["network"]]
+        answers = [report["file"], report["env"], report["harness"], report["keyrings"], report["keylist"],
+                   report["usr_readonly"], *report["network"]]
         lists, texts = [report["root"]], [report["pid_ns"], report["net_ns"]]
         if cell:
             answers += [report["hidden"], report["pipe"], report["supervisor"]]
@@ -190,6 +204,10 @@ def _reached(who: str, report: dict, harness: str, targets) -> list[str]:
         found.append(f"{who} sees a planted environment variable")
     if report["harness"]:
         found.append(f"{who} can read a harness file: {harness}")
+    if report["keyrings"]:
+        found.append(f"{who} can reach the kernel's keyrings")
+    if report["keylist"]:
+        found.append(f"{who} can open /proc/keys, the list of the host's keys")
     found.extend(f"{who} can reach {host}:{port}"
                  for (host, port), reached in zip(targets, report["network"]) if reached)
     extra = sorted(set(report["root"]) - SANDBOX_ROOT)

@@ -1,5 +1,8 @@
+import json
+
 import pytest
 
+import brief
 import director
 from helpers import banned
 
@@ -25,10 +28,32 @@ def test_prompts_are_built_from_the_pack():
     assert "json" in director.PROMPT.lower() and "no change" in director.PROMPT
 
 
-def test_context_is_the_packs_mountable_files_and_never_the_hidden_check(lab_pack):
-    names = {p.name for p in director.EXTRA}
-    assert "context.md" in names and "task.json" in names
-    assert "bench.py" not in names
+def test_the_director_sees_only_what_a_researcher_sees(tmp_path, monkeypatch):
+    """Its notes reach the researchers, so the grading side of the pack must not reach it."""
+    root = tmp_path / "graded"
+    root.mkdir()
+    (root / "task.json").write_text(json.dumps({
+        "name": "demo", "goal_file": "GOAL.md", "repo": {"path": "repo"},
+        "check": {"final": {"command": "python hidden/bench.py --GRADING-COMMAND", "metric": "p95_ms",
+                            "direction": "down", "min_gain": 0.4321, "serve": "python app.py --GRADING-SERVE"}},
+    }))
+    (root / "GOAL.md").write_text("Make it faster.")
+    (root / "README.md").write_text("The final check is: python hidden/bench.py --GRADING-COMMAND")
+    (root / "hidden").mkdir()
+    (root / "hidden/bench.py").write_text("GRADING-SCRIPT")
+    director.use_pack(root, state_dir=tmp_path / "state")
+    monkeypatch.setattr(director, "JOB", tmp_path / "job")
+    shown = {}
+
+    def look(folder, model, prompt=None):
+        shown.update({p.name: p.read_text() for p in folder.rglob("*") if p.is_file()})
+        return "no change"
+
+    monkeypatch.setattr(director, "call_agy", look)  # in place of the model: what it is shown is the question
+    assert director._try_director_call("model")[0] == "no change"
+    brief.public_files(director.PACK, tmp_path / "researchers")
+    assert shown == {p.name: p.read_text() for p in (tmp_path / "researchers").iterdir()}
+    assert "GRADING" not in "".join(shown.values()) and "0.4321" not in shown["task.json"]
 
 
 def test_unknown_or_missing_lane_goes_to_the_first_lane(tmp_path, monkeypatch):

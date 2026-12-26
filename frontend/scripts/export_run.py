@@ -156,6 +156,22 @@ def launches(raw_events):
             if e.get("node") == "director" and e.get("kind") == "launch" and e.get("response")]
 
 
+def graded_index(events, responses):
+    """Which launch's patch was graded, or None.
+
+    The verifier records the hash of that patch; for runs from before it did, the first patch is taken, which is
+    wrong where a later lane was the one that passed the dev check. Two lanes can leave the same patch: the
+    director's pick says which one was meant.
+    """
+    digest = next((e["response"]["patch"] for e in events
+                   if e.get("node") == "verifier-final" and "patch" in (e.get("response") or {})), None)
+    found = [i for i, r in enumerate(responses)
+             if (r.get("patch_sha256") == digest if digest else (r.get("patch_bytes") or 0) > 0)]
+    picked = next((e["response"]["lane_id"] for e in events
+                   if e.get("node") == "director-pick" and e.get("response")), None)
+    return next((i for i in found if responses[i].get("lane_id") == picked), found[0] if found else None)
+
+
 def date_of(created):
     return datetime.fromtimestamp(created, timezone.utc).strftime("%Y-%m-%d")
 
@@ -165,7 +181,8 @@ def build_run(folder, label, doc):
     caps = run["caps"]
     ver = final_verdict(events)
     lanes = []
-    for r in launches(events):
+    responses = launches(events)
+    for r in responses:
         lanes.append({
             "name": r.get("lane_name"),
             "outcome": r.get("outcome"),
@@ -173,8 +190,9 @@ def build_run(folder, label, doc):
             "patch_bytes": r.get("patch_bytes") or 0,
             "graded": False,
         })
-    graded = next((l for l in lanes if l["patch_bytes"] > 0), None)
-    if graded and ver:
+    index = graded_index(events, responses) if ver else None
+    graded = None if index is None else lanes[index]
+    if graded:
         graded["graded"] = True
     times = [e["finished_at"] for e in events if e.get("finished_at")]
     duration = round(max(times) - run["created_at"]) if times else None
@@ -205,7 +223,7 @@ def build_run(folder, label, doc):
             "min_gain": ver["min_gain"],
             "changed": list(ver.get("changed") or []),
         },
-        "graded_lane": graded["name"] if graded and ver else None,
+        "graded_lane": graded["name"] if graded else None,
         "lanes": lanes,
         "events": build_events(events),
     }
