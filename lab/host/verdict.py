@@ -167,9 +167,9 @@ def _remove_tree(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def _scratch(label: str):
+def _scratch(label: str, folder: Path | None = None):
     """A temporary folder for grading. Not TemporaryDirectory, which cleans up with shutil.rmtree."""
-    path = Path(tempfile.mkdtemp(prefix=f"verdict-{label}-"))
+    path = Path(tempfile.mkdtemp(prefix=f"verdict-{label}-", dir=folder))
     try:
         yield path
     finally:
@@ -246,12 +246,14 @@ def _keyring_filter_fd() -> int:
 
 
 def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: str | None = None,
-                  share_net: bool = False, nests: bool = False) -> list[str]:
+                  share_net: bool = False, nests: bool = False, cover_keys: bool = True) -> list[str]:
     """The one list of what a sandbox may see: bwrap's arguments to run `command` with `sh -c`.
 
     `repo` and `hidden` are the sources of /pack/repo and /pack/hidden. `share_net` keeps the network of the sandbox
     this one is started in, so it is for a sandbox inside another one only. `nests` is for a sandbox that starts
-    others: they cannot mount a /proc of their own if a part of this one's is covered.
+    others: they cannot mount a /proc of their own if a part of this one's is covered. `cover_keys` can be turned off
+    when building for a sandbox where `/proc/keys` cannot be opened: there is nothing to cover, and whether the file
+    exists on the machine that builds the command says nothing about the sandbox that runs it.
     """
     python = next((p for p in PYTHON_PATHS if os.path.exists(p)), PYTHON_PATHS[0])
     cmd = [
@@ -267,7 +269,7 @@ def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: 
         "--symlink", "usr/lib64", "/lib64",
         "--proc", "/proc",
         # /proc/keys names every key the caller may see, without any of the calls the filter refuses.
-        *(["--ro-bind", "/dev/null", "/proc/keys"] if not nests and os.path.exists("/proc/keys") else []),
+        *(["--ro-bind", "/dev/null", "/proc/keys"] if cover_keys and not nests and os.path.exists("/proc/keys") else []),
         "--dev", "/dev",
         "--tmpfs", "/tmp",
         "--dir", "/tmp/bin",
@@ -360,21 +362,17 @@ def _run_sandboxed(
     return proc.returncode, stdout, stderr, False
 
 
-def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeout: float) -> CellRun:
-    """Run `score` against `serve`, each in its own sandbox; the two share a loopback address and nothing else.
-
-    Both are started inside a third sandbox, the one `_run_sandboxed` makes, so that loopback leads nowhere else.
-    `serve` sees the repo and no check, `score` sees the check and no repo, and what `serve` prints is thrown away.
-    """
-    if not hidden_dir.is_dir():
-        raise SandboxUnavailableError(f"a served check needs a hidden folder, and {hidden_dir} is not one")
+def _cell_command(serve: str, score: str, *, cover_keys: bool = True) -> str:
+    """Return the shell command that runs the grading cell supervisor."""
     plan = json.dumps({
-        "serve": _sandbox_argv(serve, bwrap=INNER_BWRAP, repo="/pack/repo", share_net=True),
-        "score": _sandbox_argv(score, bwrap=INNER_BWRAP, hidden="/pack/hidden", share_net=True),
+        "serve": _sandbox_argv(serve, bwrap=INNER_BWRAP, repo="/pack/repo", share_net=True, cover_keys=cover_keys),
+        "score": _sandbox_argv(score, bwrap=INNER_BWRAP, hidden="/pack/hidden", share_net=True, cover_keys=cover_keys),
     })
-    command = f"python3 -I -c {shlex.quote(SUPERVISOR.read_text(encoding='utf-8'))} {shlex.quote(plan)}"
-    code, stdout, stderr, timed_out = _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir,
-                                                     nests=True)
+    return f"python3 -I -c {shlex.quote(SUPERVISOR.read_text(encoding='utf-8'))} {shlex.quote(plan)}"
+
+
+def _read_cell(code: int, stdout: str, stderr: str, timed_out: bool) -> CellRun:
+    """Interpret the supervisor's outcome from a grading cell run."""
     if timed_out:
         return CellRun(-1, "", "", True, None)
 
@@ -388,6 +386,18 @@ def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeo
     if not service["ran"]:
         raise SandboxUnavailableError(f"the service's sandbox did not start (exit {service['exit']})")
     return CellRun(scorer["exit"], scorer["stdout"], scorer["stderr"], False, service["exit"])
+
+
+def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeout: float) -> CellRun:
+    """Run `score` against `serve`, each in its own sandbox; the two share a loopback address and nothing else.
+
+    Both are started inside a third sandbox, the one `_run_sandboxed` makes, so that loopback leads nowhere else.
+    `serve` sees the repo and no check, `score` sees the check and no repo, and what `serve` prints is thrown away.
+    """
+    if not hidden_dir.is_dir():
+        raise SandboxUnavailableError(f"a served check needs a hidden folder, and {hidden_dir} is not one")
+    command = _cell_command(serve, score)
+    return _read_cell(*_run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir, nests=True))
 
 
 def _cell_report(stdout: str) -> tuple[dict, dict] | None:
