@@ -167,9 +167,9 @@ def _remove_tree(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def _scratch(label: str):
+def _scratch(label: str, folder: Path | None = None):
     """A temporary folder for grading. Not TemporaryDirectory, which cleans up with shutil.rmtree."""
-    path = Path(tempfile.mkdtemp(prefix=f"verdict-{label}-"))
+    path = Path(tempfile.mkdtemp(prefix=f"verdict-{label}-", dir=folder))
     try:
         yield path
     finally:
@@ -182,6 +182,7 @@ def _git(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
     env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["LC_ALL"] = "C"
     cmd = ["git"]
     if cwd is not None:
         cmd.extend(["-C", str(cwd)])
@@ -246,12 +247,14 @@ def _keyring_filter_fd() -> int:
 
 
 def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: str | None = None,
-                  share_net: bool = False, nests: bool = False) -> list[str]:
+                  share_net: bool = False, nests: bool = False, cover_keys: bool = True) -> list[str]:
     """The one list of what a sandbox may see: bwrap's arguments to run `command` with `sh -c`.
 
     `repo` and `hidden` are the sources of /pack/repo and /pack/hidden. `share_net` keeps the network of the sandbox
     this one is started in, so it is for a sandbox inside another one only. `nests` is for a sandbox that starts
-    others: they cannot mount a /proc of their own if a part of this one's is covered.
+    others: they cannot mount a /proc of their own if a part of this one's is covered. `cover_keys` can be turned off
+    when building for a sandbox where `/proc/keys` cannot be opened: there is nothing to cover, and whether the file
+    exists on the machine that builds the command says nothing about the sandbox that runs it.
     """
     python = next((p for p in PYTHON_PATHS if os.path.exists(p)), PYTHON_PATHS[0])
     cmd = [
@@ -267,7 +270,8 @@ def _sandbox_argv(command: str, *, bwrap: str, repo: str | None = None, hidden: 
         "--symlink", "usr/lib64", "/lib64",
         "--proc", "/proc",
         # /proc/keys names every key the caller may see, without any of the calls the filter refuses.
-        *(["--ro-bind", "/dev/null", "/proc/keys"] if not nests and os.path.exists("/proc/keys") else []),
+        *(["--ro-bind", "/dev/null", "/proc/keys"]
+          if cover_keys and not nests and os.path.exists("/proc/keys") else []),
         "--dev", "/dev",
         "--tmpfs", "/tmp",
         "--dir", "/tmp/bin",
@@ -360,21 +364,23 @@ def _run_sandboxed(
     return proc.returncode, stdout, stderr, False
 
 
-def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeout: float) -> CellRun:
-    """Run `score` against `serve`, each in its own sandbox; the two share a loopback address and nothing else.
+def _cell_command(serve: str, score: str, *, cover_keys: bool = True) -> str:
+    """The shell command that starts `serve` and `score` under the supervisor, each in a bwrap sandbox of its own.
 
-    Both are started inside a third sandbox, the one `_run_sandboxed` makes, so that loopback leads nowhere else.
-    `serve` sees the repo and no check, `score` sees the check and no repo, and what `serve` prints is thrown away.
+    It expects the repo at /pack/repo and the check at /pack/hidden. `cover_keys` is `_sandbox_argv`'s.
     """
-    if not hidden_dir.is_dir():
-        raise SandboxUnavailableError(f"a served check needs a hidden folder, and {hidden_dir} is not one")
-    plan = json.dumps({
-        "serve": _sandbox_argv(serve, bwrap=INNER_BWRAP, repo="/pack/repo", share_net=True),
-        "score": _sandbox_argv(score, bwrap=INNER_BWRAP, hidden="/pack/hidden", share_net=True),
-    })
-    command = f"python3 -I -c {shlex.quote(SUPERVISOR.read_text(encoding='utf-8'))} {shlex.quote(plan)}"
-    code, stdout, stderr, timed_out = _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir,
-                                                     nests=True)
+    inner = {"bwrap": INNER_BWRAP, "share_net": True, "cover_keys": cover_keys}
+    plan = json.dumps({"serve": _sandbox_argv(serve, repo="/pack/repo", **inner),
+                       "score": _sandbox_argv(score, hidden="/pack/hidden", **inner)})
+    return f"python3 -I -c {shlex.quote(SUPERVISOR.read_text(encoding='utf-8'))} {shlex.quote(plan)}"
+
+
+def _read_cell(code: int, stdout: str, stderr: str, timed_out: bool) -> CellRun:
+    """What a run of `_cell_command` showed, from what the sandbox around it returned.
+
+    Unless it timed out, a run without a readable report, or with a sandbox that never started, is unavailable: it says
+    nothing about the patch.
+    """
     if timed_out:
         return CellRun(-1, "", "", True, None)
 
@@ -388,6 +394,38 @@ def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeo
     if not service["ran"]:
         raise SandboxUnavailableError(f"the service's sandbox did not start (exit {service['exit']})")
     return CellRun(scorer["exit"], scorer["stdout"], scorer["stderr"], False, service["exit"])
+
+
+def _run_cell(serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeout: float) -> CellRun:
+    """Run `score` against `serve`, each in its own sandbox; the two share a loopback address and nothing else.
+
+    Both are started inside a third sandbox, the one `_run_sandboxed` makes, so that loopback leads nowhere else.
+    `serve` sees the repo and no check, `score` sees the check and no repo, and what `serve` prints is thrown away.
+    """
+    if not hidden_dir.is_dir():
+        raise SandboxUnavailableError(f"a served check needs a hidden folder, and {hidden_dir} is not one")
+    command = _cell_command(serve, score)
+    return _read_cell(*_run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir, nests=True))
+
+
+class Bwrap:
+    """Grading's sandbox when no other is chosen: bwrap on this machine.
+
+    This is the interface every kind has. `run` and `cell` take what `_run_sandboxed` and `_run_cell` take, `kind` names
+    what runs a command and `cell_kind` what runs a served final check, and `scratch` is the folder that holds the repos
+    it is given (None: the usual temporary folder).
+    """
+
+    kind = cell_kind = "bwrap"
+    scratch: Path | None = None
+
+    # Both are looked up at call time, so that tests can replace them.
+    def run(self, command: str, repo_dir: Path, *, timeout: float,
+            hidden_dir: Path | None = None) -> tuple[int, str, str, bool]:
+        return _run_sandboxed(command, repo_dir, timeout=timeout, hidden_dir=hidden_dir)
+
+    def cell(self, serve: str, score: str, repo_dir: Path, hidden_dir: Path, *, timeout: float) -> CellRun:
+        return _run_cell(serve, score, repo_dir, hidden_dir, timeout=timeout)
 
 
 def _cell_report(stdout: str) -> tuple[dict, dict] | None:
@@ -443,10 +481,11 @@ def _run_final_once(
     work_dir: Path,
     label: str,
     timeout: float,
+    sandbox,
 ) -> tuple[float | None, str]:
-    """Run check.final.command once on a fresh copy of src_repo inside the sandbox.
+    """Run check.final.command once on a fresh copy of src_repo inside `sandbox`.
 
-    With check.final.serve the command runs in the cell instead, apart from the service it measures.
+    With check.final.serve the command runs in its cell instead, apart from the service it measures.
     """
     copy_dir = work_dir / label
     shutil.copytree(src_repo, copy_dir, symlinks=True)
@@ -454,10 +493,10 @@ def _run_final_once(
     check, service_exit = pack.check_final, None
     try:
         if check.serve is None:
-            rc, stdout, stderr, timed_out = _run_sandboxed(check.command, copy_dir, timeout=timeout,
-                                                           hidden_dir=hidden_dir)
+            rc, stdout, stderr, timed_out = sandbox.run(check.command, copy_dir, timeout=timeout,
+                                                        hidden_dir=hidden_dir)
         else:
-            run = _run_cell(check.serve, check.command, copy_dir, hidden_dir, timeout=timeout)
+            run = sandbox.cell(check.serve, check.command, copy_dir, hidden_dir, timeout=timeout)
             rc, stdout, stderr, timed_out = run.code, run.stdout, run.stderr, run.timed_out
             service_exit = run.service_exit
     finally:
@@ -523,6 +562,7 @@ def _make_verdict(
     gain: float | None = None,
     changed: list[str] | None = None,
     isolation: str | None = None,
+    sandbox: str | None = None,
 ) -> dict:
     return {
         "verdict": verdict,
@@ -533,6 +573,7 @@ def _make_verdict(
         "min_gain": min_gain,
         "changed": [path[:PATH_LIMIT] for path in (changed or [])[:CHANGED_LIMIT]],
         "isolation": isolation,  # "separate" or "shared": how the final check ran; None if it did not
+        "sandbox": sandbox,  # the kind of sandbox it ran in; None if it did not
     }
 
 
@@ -583,10 +624,16 @@ def grade(
     timeout: float,
     label: str = "patch",
     final: bool = True,
+    sandbox=None,
 ) -> dict:
-    """Grade one patch against BASE. With final=False, stop after the dev check: the hidden check does not run."""
+    """Grade one patch against BASE. With final=False, stop after the dev check: the hidden check does not run.
+
+    Every command of the patch runs in `sandbox`, `Bwrap` if None. A sandbox that is unavailable makes the verdict
+    "error": nothing is tried anywhere else.
+    """
+    sandbox = Bwrap() if sandbox is None else sandbox
     min_gain = pack.check_final.min_gain
-    with _scratch(label) as tmp_path:
+    with _scratch(label, sandbox.scratch) as tmp_path:
         base_repo = tmp_path / "base"
         prep_err = _prepare_baseline(bundle, base_sha, base_repo)
         if prep_err is not None:
@@ -600,7 +647,8 @@ def grade(
         apply_proc = _git(["apply", "--binary", str(patch_file)], cwd=cand_repo)
         if apply_proc.returncode != 0:
             err = apply_proc.stderr.decode("utf-8", errors="replace").strip()
-            return _make_verdict("fail", f"final.patch did not apply: {err}", min_gain)
+            full = any(line.endswith(": No space left on device") for line in err.splitlines())
+            return _make_verdict("error" if full else "fail", f"final.patch did not apply: {err}", min_gain)
 
         # Compared on disk, not through git: a patch's own .gitignore or .gitattributes must not decide what changed.
         trees = []
@@ -633,7 +681,7 @@ def grade(
             dev_copy = tmp_path / "dev-copy"
             shutil.copytree(cand_repo, dev_copy, symlinks=True)
             try:
-                rc, _, stderr, timed_out = _run_sandboxed(
+                rc, _, stderr, timed_out = sandbox.run(
                     pack.check_dev.command,
                     dev_copy,
                     timeout=timeout,
@@ -666,24 +714,25 @@ def grade(
 
         base_scores: list[float] = []
         cand_scores: list[float] = []
-        way = "shared" if pack.check_final.serve is None else "separate"
-        isolation = None  # claimed only once a final run has happened
+        way, kind = (("shared", sandbox.kind) if pack.check_final.serve is None
+                     else ("separate", sandbox.cell_kind))
+        ran: dict[str, str] = {}  # how and where the final check ran, claimed only once a run of it has happened
         for idx in range(repeats):
             try:
-                b_val, b_err = _run_final_once(pack, base_repo, tmp_path, f"base-{idx}", timeout)
+                b_val, b_err = _run_final_once(pack, base_repo, tmp_path, f"base-{idx}", timeout, sandbox)
             except SandboxUnavailableError as err:
-                return _make_verdict("error", str(err), min_gain, changed=changed, isolation=isolation)
-            isolation = way
+                return _make_verdict("error", str(err), min_gain, changed=changed, **ran)
+            ran = {"isolation": way, "sandbox": kind}
             if b_val is None:
-                return _make_verdict("error", f"baseline {b_err}", min_gain, changed=changed, isolation=isolation)
+                return _make_verdict("error", f"baseline {b_err}", min_gain, changed=changed, **ran)
             base_scores.append(b_val)
 
             try:
-                c_val, c_err = _run_final_once(pack, cand_repo, tmp_path, f"cand-{idx}", timeout)
+                c_val, c_err = _run_final_once(pack, cand_repo, tmp_path, f"cand-{idx}", timeout, sandbox)
             except SandboxUnavailableError as err:
-                return _make_verdict("error", str(err), min_gain, changed=changed, isolation=isolation)
+                return _make_verdict("error", str(err), min_gain, changed=changed, **ran)
             if c_val is None:
-                return _make_verdict("fail", f"candidate {c_err}", min_gain, changed=changed, isolation=isolation)
+                return _make_verdict("fail", f"candidate {c_err}", min_gain, changed=changed, **ran)
             cand_scores.append(c_val)
 
     base_med = float(statistics.median(base_scores))
@@ -697,7 +746,7 @@ def grade(
             candidate=cand_med,
             gain=None,
             changed=changed,
-            isolation=isolation,
+            **ran,
         )
 
     if pack.check_final.direction == "down":
@@ -722,7 +771,7 @@ def grade(
         candidate=cand_med,
         gain=gain,
         changed=changed,
-        isolation=isolation,
+        **ran,
     )
 
 

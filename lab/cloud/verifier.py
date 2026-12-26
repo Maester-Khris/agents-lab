@@ -46,12 +46,14 @@ def _kept(patch: bytes) -> dict:
 
 
 class Verifier:
-    def __init__(self, holdout_dir, bundle, store, run_id, *, max_dev=5, repeats=3, timeout=600, fence=0):
+    def __init__(self, holdout_dir, bundle, store, run_id, *, max_dev=5, repeats=3, timeout=600, fence=0,
+                 sandbox=None):
         holdout = Path(holdout_dir)
         self.pack = taskpack.load(holdout)
         self.base = (holdout / "BASE").read_text().strip()
         self.bundle, self.store, self.run_id = Path(bundle), store, run_id
         self.max_dev, self.repeats, self.timeout, self.fence = max_dev, repeats, timeout, fence
+        self.sandbox = sandbox  # where grading runs the patch's code; None is bwrap (verdict.grade)
         self._lock = threading.Lock()  # one grading at a time: the count and the write stay together
 
     def _events(self, node):
@@ -59,13 +61,13 @@ class Verifier:
 
     def _grade(self, patch: bytes, final: bool) -> dict:
         if len(patch) > PATCH_LIMIT:
-            return {"verdict": "fail", "reason": "patch too large"}
+            return {"verdict": "fail", "reason": "patch too large", "sandbox": None}
         if not patch.strip():
-            return {"verdict": "fail", "reason": "patch is empty"}
+            return {"verdict": "fail", "reason": "patch is empty", "sandbox": None}
         # The reason can quote the hidden check, so it stays on the cause, for the host; the message says nothing.
         try:
             result = verdict.grade(self.pack, patch, self.bundle, self.base, repeats=self.repeats,
-                                   timeout=self.timeout, final=final)
+                                   timeout=self.timeout, final=final, sandbox=self.sandbox)
         except (OSError, subprocess.SubprocessError) as err:
             raise VerifierError("the check could not run") from err
         if result["verdict"] == "error":

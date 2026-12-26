@@ -589,3 +589,141 @@ def test_a_path_that_only_just_fits_still_gets_a_verdict(tmp_path, scratch):
     code, result = world.run()
     assert (code, result["verdict"]) == (1, "fail"), result
     assert not list(scratch.iterdir())
+
+
+class Recording:
+    """A stand-in for a sandbox. It records what it is asked to run, runs nothing, and answers with the repo's number.
+
+    With `breaks_at`, that call and every later one find the sandbox unavailable.
+    """
+    kind, cell_kind = "stand-in", "stand-in-cell"
+
+    def __init__(self, scratch, breaks_at=None):
+        self.scratch, self.breaks_at, self.calls = scratch, breaks_at, []
+
+    def _record(self, way, command, repo_dir, hidden_dir):
+        self.calls.append(SimpleNamespace(way=way, command=command, repo=repo_dir, hidden=hidden_dir,
+                                          was_there=repo_dir.is_dir()))
+        if self.breaks_at is not None and len(self.calls) >= self.breaks_at:
+            raise verdict.SandboxUnavailableError("gone")
+        return json.dumps({"ok": True, "score": float((repo_dir / "value.txt").read_text())}) + "\n"
+
+    def run(self, command, repo_dir, *, timeout, hidden_dir=None):
+        return 0, self._record("run", command, repo_dir, hidden_dir), "", False
+
+    def cell(self, serve, score, repo_dir, hidden_dir, *, timeout):
+        return verdict.CellRun(0, self._record("cell", score, repo_dir, hidden_dir), "", False, None)
+
+
+@pytest.fixture
+def no_bwrap(monkeypatch):
+    """Any use of this machine's sandbox fails the test."""
+    def reached(*args, **kwargs):
+        raise AssertionError("bwrap was reached")
+
+    for name in ("_run_sandboxed", "_run_cell"):
+        monkeypatch.setattr(verdict, name, reached)
+
+
+def graded(world, sandbox, value="80\n", **kwargs):
+    patch = (world.lane({"value.txt": value}) / "final.patch").read_bytes()
+    return verdict.grade(taskpack.load(world.pack), patch, world.ref / "repo.bundle", world.base,
+                         timeout=60, sandbox=sandbox, **{"repeats": 2, **kwargs})
+
+
+@pytest.mark.parametrize("make, way, final_call, kind", [
+    (World, "shared", "run", "stand-in"), (served, "separate", "cell", "stand-in-cell"),
+])
+def test_every_command_goes_to_the_sandbox_that_was_given(tmp_path, no_bwrap, make, way, final_call, kind):
+    world, scratch = make(tmp_path), tmp_path / "scratch"
+    scratch.mkdir()
+    sandbox = Recording(scratch)
+    result = graded(world, sandbox)
+    assert (result["verdict"], result["isolation"], result["sandbox"]) == ("pass", way, kind), result
+    dev, *finals = sandbox.calls
+    assert (dev.way, dev.command, dev.hidden) == ("run", "test -f value.txt", None)
+    command = "python hidden/score.py" if way == "shared" else "python hidden/ask.py"
+    assert [(c.way, c.command, c.hidden) for c in finals] == [(final_call, command, world.pack / "hidden")] * 4
+
+
+def test_the_copies_are_made_where_the_sandbox_says_and_removed(tmp_path, no_bwrap):
+    world, scratch = World(tmp_path), tmp_path / "scratch"
+    scratch.mkdir()
+    sandbox = Recording(scratch)
+    graded(world, sandbox)
+    assert [c.was_there for c in sandbox.calls] == [True] * 5
+    assert {c.repo.parent.parent for c in sandbox.calls} == {scratch}
+    assert not list(scratch.iterdir())
+
+
+def test_without_the_place_for_the_copies_there_is_no_verdict(tmp_path, no_bwrap):
+    """A missing volume is the platform's fault: neither a pass nor a fail may come of it."""
+    sandbox = Recording(tmp_path / "missing")
+    with pytest.raises(OSError):
+        graded(World(tmp_path), sandbox)
+    assert sandbox.calls == []
+
+
+@pytest.mark.parametrize("make, final_kind", [(World, "stand-in"), (served, "stand-in-cell")])
+@pytest.mark.parametrize("breaks_at, ran", [(1, False), (2, False), (3, True), (4, True)])
+def test_an_unavailable_sandbox_is_an_error_and_nothing_else_is_tried(tmp_path, no_bwrap, make, final_kind,
+                                                                      breaks_at, ran):
+    """Calls go dev, base, candidate, base, candidate: each of the first four is broken here."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    sandbox = Recording(scratch, breaks_at=breaks_at)
+    result = graded(make(tmp_path), sandbox)
+    assert (result["verdict"], result["reason"]) == ("error", "gone"), result
+    assert result["sandbox"] == (final_kind if ran else None)
+    assert len(sandbox.calls) == breaks_at
+    assert not list(scratch.iterdir())
+
+
+def test_the_dev_grade_names_no_sandbox(tmp_path, no_bwrap):
+    result = graded(World(tmp_path), Recording(None), final=False)
+    assert (result["verdict"], result["sandbox"]) == ("pass", None), result
+
+
+@pytest.mark.parametrize("make", [World, served])
+def test_without_a_choice_the_check_runs_in_bwrap_and_says_so(tmp_path, make):
+    world = make(tmp_path)
+    world.lane({"value.txt": "80\n"})
+    code, result = world.run()
+    assert (code, result["sandbox"]) == (0, "bwrap"), result
+
+
+def test_a_patch_refused_before_any_run_names_no_sandbox(tmp_path):
+    world = World(tmp_path)
+    world.lane({"tests/t.txt": "changed\n"})
+    assert world.run()[1]["sandbox"] is None
+
+
+def test_bwrap_is_the_default_interface(tmp_path):
+    bwrap = verdict.Bwrap()
+    assert (bwrap.kind, bwrap.cell_kind, bwrap.scratch) == ("bwrap", "bwrap", None)
+
+
+def test_a_full_disk_while_applying_is_an_error_not_a_fail(tmp_path, monkeypatch):
+    """The copies may sit on a volume the lanes also fill: that must not turn an honest patch into a fail."""
+    world = World(tmp_path)
+    world.lane({"value.txt": "50\n"})
+    real = verdict._git
+
+    def full(args, *, cwd=None):
+        if args[0] == "apply":
+            err = b"error: unable to write file 'value.txt' mode 100644: No space left on device\n"
+            return subprocess.CompletedProcess(args, 1, b"", err)
+        return real(args, cwd=cwd)
+
+    monkeypatch.setattr(verdict, "_git", full)
+    code, result = world.run()
+    assert code != 0 and result["verdict"] == "error" and "No space left" in result["reason"]
+
+
+def test_git_messages_stay_in_english(monkeypatch):
+    """The full-disk rule reads git's own words."""
+    monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
+    seen = {}
+    monkeypatch.setattr(verdict.subprocess, "run", lambda cmd, env, **kw: seen.update(env))
+    verdict._git(["version"])
+    assert seen["LC_ALL"] == "C"

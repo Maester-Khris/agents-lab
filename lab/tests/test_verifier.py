@@ -234,3 +234,45 @@ def test_dev_check_patches_are_not_kept(tmp_path):
     patch = w.patch({"value.txt": "1\n"})
     w.verifier.dev(patch)
     assert list(records(w)) == [hashlib.sha256(patch).hexdigest()]
+
+
+class Elsewhere:
+    """A sandbox that is not bwrap: it records what it is asked to run, and every command succeeds there."""
+    kind, cell_kind, scratch = "elsewhere", "elsewhere", None
+
+    def __init__(self, gone=False):
+        self.gone, self.calls = gone, []
+
+    def run(self, command, repo_dir, *, timeout, hidden_dir=None):
+        self.calls.append((command, hidden_dir is not None))
+        if self.gone:
+            raise verdict.SandboxUnavailableError("gone")
+        return 0, json.dumps({"ok": True, "score": float((repo_dir / "value.txt").read_text())}), "", False
+
+
+def test_dev_and_final_run_in_the_sandbox_the_verifier_was_given(tmp_path, monkeypatch):
+    sandbox = Elsewhere()
+    w = World(tmp_path, sandbox=sandbox)
+    monkeypatch.setattr(verdict, "BWRAP", "/nonexistent/bwrap")
+    good = w.patch({"value.txt": "80\n"})
+    assert w.verifier.dev(good)["passed"] is True
+    assert w.verifier.final(good) == "pass"
+    dev, final = ('test "$(cat value.txt)" != broken', False), ("python hidden/score.py", True)
+    assert sandbox.calls == [dev, dev, final, final]  # dev check; then the final grade: dev check, base, candidate
+    assert records(w)["final"]["response"]["sandbox"] == "elsewhere"
+
+
+@pytest.mark.parametrize("ask", ["dev", "final"])
+def test_an_unavailable_sandbox_is_not_replaced_by_bwrap(tmp_path, ask):
+    sandbox = Elsewhere(gone=True)
+    w = World(tmp_path, sandbox=sandbox)
+    with pytest.raises(VerifierError):
+        getattr(w.verifier, ask)(w.patch({"value.txt": "80\n"}))
+    assert len(sandbox.calls) == 1
+
+
+@pytest.mark.parametrize("patch", [b"", b"x" * 2_000_001], ids=["empty", "huge"])
+def test_a_patch_refused_unrun_names_no_sandbox(tmp_path, patch):
+    w = World(tmp_path, sandbox=Elsewhere())
+    assert w.verifier.final(patch) == "fail"
+    assert records(w)["final"]["response"]["sandbox"] is None
