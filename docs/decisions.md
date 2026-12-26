@@ -180,7 +180,9 @@ check's answers scores 4 of 4 there; the unchanged code scores 1.
 - On Cloud Run, 2026-12-25: nesting only, and it holds. One execution of the job with the image it already had, no
   model call. A script started a bwrap sandbox in the job and two more inside it. The two shared a loopback, each
   saw its own folder and processes, and the one serving reached neither the internet nor the metadata address. The grading code
-  and the new self-check have not run there.
+  and the new self-check had not run there yet.
+- On Cloud Run, 2026-12-26: the self-check passed in one execution of the job with a new image, no model call. It
+  probes the agents' sandbox, the grading cell and the keyrings. No patch has been graded apart in the job yet.
 
 ### Kernel keyring, closed afterwards, 2026-12-25
 The sandboxes shared the host's kernel session keyring. On a developer machine, with a throwaway keyring, code in a
@@ -195,7 +197,7 @@ service's. It was older than the change above.
   left as it was, or the two inside it could not mount a `/proc`. For the same reason a command in a sandbox can no
   longer start a sandbox of its own with a new `/proc`.
 - The self-check now reports a sandbox that the kernel still answers, or that can open `/proc/keys`.
-- Tested on one x86_64 machine. Not checked in a Cloud Run job. The aarch64 numbers have never run.
+- Tested on one x86_64 machine. The self-check passed in a Cloud Run job on 2026-12-26. The aarch64 numbers have never run.
 - Not covered: the minikube director's sandbox gets the filter but keeps `/proc/keys`, and has not been run with the
   real CLI.
 
