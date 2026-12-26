@@ -20,7 +20,7 @@ const DECISIONS = [
     badge: { tone: 'planned', label: 'Planned' },
   },
   {
-    title: 'Never run candidate code in a sandbox without its own image.',
+    title: 'Never run candidate code in a Cloud Run sandbox without its own image.',
     text: 'Without one, a probe read a file planted in the job.',
     badge: { tone: 'budget', label: 'Rule' },
   },

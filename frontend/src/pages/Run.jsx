@@ -248,8 +248,8 @@ function Infrastructure() {
             <Badge tone="pass">Built</Badge>
           </div>
           <p>
-            This recorded run was local. The lab also runs as one Cloud Run job per run. What stays between runs: a
-            database, an image registry, one secret and one identity, set up once with Terraform.
+            This recorded run was local. The lab also runs as a Cloud Run job, one execution per run. What stays between
+            runs: the job, a database, an image registry, one secret and one identity, set up with Terraform.
           </p>
         </Card>
       </div>
