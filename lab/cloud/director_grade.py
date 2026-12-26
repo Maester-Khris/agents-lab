@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from contract import Model
+from director_briefs import _cut, lane_briefs
 from gate import CapTripped
 from model_calls import Caller, logged_model_call
 from runlog import FINAL, Conflict, MemoryStore, StaleWriter, StoreUnavailable, _hash_request
@@ -64,10 +65,6 @@ def select_patch(events: list[dict]) -> dict | None:
     return next(iter(_ranked(events)), None)
 
 
-def _cut(text: str, limit: int) -> str:
-    return text if len(text) <= limit else f"{text[:limit]}\n[cut: {len(text) - limit} more characters]"
-
-
 def _read_patch(response: dict) -> bytes:
     patch = Path(response["patch_path"]).read_bytes()
     if hashlib.sha256(patch).hexdigest() != response["patch_sha256"]:
@@ -75,9 +72,8 @@ def _read_patch(response: dict) -> bytes:
     return patch
 
 
-def _pick_messages(task: dict, offered: list[dict], events: list[dict]) -> list[dict]:
+def _pick_messages(task: dict, briefs: dict[str, str], offered: list[dict], events: list[dict]) -> list[dict]:
     dev = {sha: "passed" if passed else "failed" for sha, passed in _dev_results(events).items()}
-    briefs = {lane["name"]: lane["brief"] for lane in task["lanes"]}
     lanes = [{
         "name": resp["lane_name"],
         "brief": _cut(briefs[resp["lane_name"]], _TEXT_CHARS),
@@ -133,7 +129,8 @@ async def _pick_patch(store, run: dict, config, *, fence: int, admit) -> dict | 
         try:
             model = Model(**run["task"]["director_model"])
             caller = Caller(run_id, PICK, fence, Path(config.work_root) / run_id, model, store, admit, config.complete)
-            call = logged_model_call(caller, 0, "pick", _pick_messages(run["task"], offered, events), [],
+            briefs = await lane_briefs(store, run, config, fence=fence, admit=admit)  # recorded by now: no call
+            call = logged_model_call(caller, 0, "pick", _pick_messages(run["task"], briefs, offered, events), [],
                                      keep=lambda reply: _read_reply(reply["content"], offered))
             choice = await asyncio.wait_for(call, PICK_SECONDS)
         except (StaleWriter, StoreUnavailable):

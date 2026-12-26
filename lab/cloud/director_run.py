@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 
 from contract import DIRECTOR, OUTCOMES, LaneSpec, Model, lane_node
+from director_briefs import lane_briefs
 from director_grade import grade_run
 from director_start import DirectorConfig
 from gate import CapTripped, gate
@@ -97,6 +98,8 @@ async def run_step(
     name = lane["name"]
     lane_id = f"{name}#1"
     lane_root = config.work_root.resolve() / run_id / name
+    # Recorded before the first launch.
+    briefs = await lane_briefs(store, run, config, fence=fence, admit=admit, clock=clock)
     try:
         store.begin(
             run_id,
@@ -123,7 +126,7 @@ async def run_step(
         lane_id=lane_id,
         fence=fence,
         goal=task["goal"],
-        lane_brief=lane["brief"],
+        lane_brief=briefs[name],
         protected=tuple(task["protected"]),
         dev_command=task["dev_command"],
         lane_root=lane_root,

@@ -36,7 +36,7 @@ def test_the_agent_has_no_model():
 
 def test_the_director_imports_neither_of_the_researchers_frameworks():
     files = sorted((LAB / "cloud").glob("director_*.py"))
-    assert len(files) == 4
+    assert len(files) == 5
     names = set()
     for path in files:
         for node in ast.walk(ast.parse(path.read_text())):
