@@ -245,11 +245,11 @@ function Infrastructure() {
         <Card className="cloud">
           <div className="card-head">
             <h2 className="card-title">Cloud</h2>
-            <Badge tone="planned">Planned</Badge>
+            <Badge tone="pass">Built</Badge>
           </div>
           <p>
-            One Cloud Run job per run. What stays between runs: a database, an image registry, one secret and one
-            identity, set up once with Terraform.
+            This recorded run was local. The lab also runs as one Cloud Run job per run. What stays between runs: a
+            database, an image registry, one secret and one identity, set up once with Terraform.
           </p>
         </Card>
       </div>

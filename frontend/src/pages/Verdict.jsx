@@ -129,7 +129,10 @@ export default function Verdict() {
           <ul>
             <li>One run on an example task.</li>
             <li>{SENTENCE}</li>
-            <li>Candidate code shares the sandbox with the hidden check.</li>
+            <li>
+              This run was graded with the patched code in one sandbox with the hidden check. Tasks that start a service
+              are now graded with the two apart.
+            </li>
           </ul>
         </Card>
 
