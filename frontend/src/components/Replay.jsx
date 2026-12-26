@@ -113,7 +113,7 @@ export default function Replay() {
         <Sealed className="rp-verdict" closed={now.phase !== 'done'} note={now.phase === 'done' ? undefined : 'Sealed until the agents stop'}>
           <a href="/verdict/">
             <Status kind={verdict.verdict}>{String(verdict.verdict).toUpperCase()}</Status>
-            <strong className="num">{ms(Math.round(verdict.baseline_ms), 0)} → {ms(Math.round(verdict.candidate_ms), 0)}</strong>
+            <strong>{ms(Math.round(verdict.baseline_ms), 0)} → {ms(Math.round(verdict.candidate_ms), 0)}</strong>
             <span>p95 latency. Gain {pct(verdict.gain)}, required {pct(verdict.min_gain)}</span>
           </a>
         </Sealed>

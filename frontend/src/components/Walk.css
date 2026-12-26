@@ -43,6 +43,7 @@
   .walk-2 .lead { font-size: 1.05rem; }
   .walk-3 { max-width: none; justify-content: flex-end; padding-bottom: 6vh; gap: 20px; }
 }
+@media (max-width: 860px) { [data-view='agent'] .walk-3 { padding-bottom: 130px; } }
 /* Without motion the three views are stacked and simply read top to bottom. */
 @media (prefers-reduced-motion: reduce) {
   .walk { height: auto; }

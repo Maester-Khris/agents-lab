@@ -22,10 +22,10 @@ function Pack() {
   );
 }
 function Caps() {
-  const rows = [[caps.minutes, 'minutes'], [caps.model_calls, 'model calls per lane'], [caps.runner_requests, 'runner requests'], [usd(run.caps?.max_micro_usd), 'counted cost, in the recorded run']];
+  const rows = [[caps.minutes, 'minutes'], [caps.model_calls, 'model calls per lane'], [caps.runner_requests, 'runner requests'], [usd(run.caps?.max_micro_usd), 'cost cap in the recorded run']];
   return (
     <>
-      <ul className="ct-caps">{rows.map(([n, l]) => <li key={l}><b className="num">{n}</b><span>{l}</span></li>)}</ul>
+      <ul className="ct-caps">{rows.map(([n, l]) => <li key={l}><b>{n}</b><span>{l}</span></li>)}</ul>
       <p>Spending is stopped in code, before each call. Cloud spend caps and alerts act late, so they are only backstops.</p>
     </>
   );

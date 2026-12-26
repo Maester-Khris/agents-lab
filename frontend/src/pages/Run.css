@@ -76,7 +76,7 @@
   .rn-result { grid-template-columns: 1fr 1fr; }
   .rn-jump { flex-direction: column; gap: 4px; align-items: flex-start; }
   .tr-axis { display: none; }
-  .tr-filter { width: 100%; } .tr-filter button { flex: 1; padding: 0 6px; font-size: .92rem; }
+  .tr-filter { width: 100%; } .tr-filter button { flex: 1; padding: 0 4px; font-size: .84rem; }
   .tr-row button { grid-template-columns: 1fr auto auto; gap: 4px 14px; padding-block: 10px; }
   .tr-title { order: 0; } .tr-time { order: 1; } .tr-cost { order: 2; }
   .tr-detail, .tr-seal { order: 3; grid-column: 1 / -1; }
