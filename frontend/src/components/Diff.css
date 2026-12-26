@@ -1,0 +1,6 @@
+.diff { overflow-x: auto; background: var(--petrol-950); color: #cfe5e2; border-radius: 16px; padding: 22px 0; line-height: 1.65; }
+.diff code { display: inline-block; min-width: 100%; }
+.diff code > span { display: block; padding: 0 26px; white-space: pre; }
+.diff-meta { color: #7fa5a2; } .diff-hunk { color: #5fd3ce; margin-top: .8em; }
+.diff-add { background: #1f8a6a38; color: #b2f7dc; box-shadow: inset 4px 0 0 #7ce9c1; }
+.diff-del { background: #d6402b2e; color: #ffc3b5; box-shadow: inset 4px 0 0 #ff9d86; }

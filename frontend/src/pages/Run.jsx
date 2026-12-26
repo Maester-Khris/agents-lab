@@ -1,311 +1,173 @@
-import { Fragment } from 'react';
-import mount from '../mount.jsx';
-import Layout from '../components/Layout.jsx';
-import { Badge, Card, Meter } from '../components/ui.jsx';
-import { ms, usd, pct, kb, duration } from '../components/format.js';
+import { useState } from 'react';
+import Shell from '../components/Shell.jsx';
+import Status, { Icon } from '../components/Status.jsx';
+import Sealed from '../components/Sealed.jsx';
+import Diff from '../components/Diff.jsx';
+import { duration, kb, ms, pct, usd } from '../lib/format.js';
+import { CAP, DIRECTION, METRIC, PROVES } from '../lib/words.js';
+import { graded, grading, lanes, total, tracks, verdict } from '../lib/timeline.js';
 import site from '../../site.config.js';
 import run from '../data/run.json';
 import task from '../data/task.json';
 import './Run.css';
 
-const CAP_WORDS = {
-  max_model_calls: 'model-call cap',
-  max_micro_usd: 'cost cap',
-  max_launches: 'launch cap',
-  max_calls: 'call cap',
-};
-const METRIC_WORDS = { p95_ms: 'p95 latency' };
-const DIRECTION_WORDS = { down: 'lower is better', up: 'higher is better' };
+const caps = run.caps ?? {};
+const totals = run.totals ?? {};
+const word = verdict.verdict ? String(verdict.verdict).toUpperCase() : 'NO VERDICT';
+const seconds = (s) => (Number.isFinite(s) ? `${s.toFixed(1)} s` : '–');
+const devChecked = run.events.some((e) => e.tool === 'dev_check');
 
-const seconds = (s) => (s === null || s === undefined || Number.isNaN(Number(s)) ? '–' : `${Number(s).toFixed(1)} s`);
-const lanes = run.lanes ?? [];
-const events = run.events ?? [];
-const verdict = run.verdict ?? null;
-const verdictWord = verdict?.verdict ? String(verdict.verdict).toUpperCase() : null;
+// Director and researcher rows in one trace, in the order things happened.
+const rows = [
+  ...tracks.flatMap((t) => [
+    { id: `start-${t.name}`, who: 'director', title: 'Director', detail: `Launched lane ${t.name}`, start: t.start, end: t.start },
+    ...t.steps.map((s) => ({
+      id: s.seq, who: 'researcher', type: s.kind, title: s.kind === 'model' ? 'model' : `tool · ${s.tool}`, failed: s.ok === false,
+      detail: s.detail ?? '–', start: s.start, end: s.end, time: s.seconds, cost: s.kind === 'model' ? usd(s.cost_micro_usd, 4) : '',
+    })),
+    { id: `end-${t.name}`, who: 'director', title: 'Director', detail: `Lane ended: ${CAP[t.cap] ?? t.cap ?? 'no cap recorded'}, ${t.calls} of ${task.caps?.model_calls ?? '–'}. Patch ${kb(t.patch_bytes)}`, start: t.end, end: t.end },
+  ]),
+  graded && {
+    id: 'graded', who: 'director', title: 'Director', start: grading.start, end: grading.start,
+    detail: `Sent to grading: ${graded.name}${graded === lanes[0] ? (devChecked ? ' (first lane)' : ' (first lane; neither lane called the dev-check tool)') : ''}`,
+  },
+  { id: 'verdict', who: 'director', type: 'grade', title: 'Verifier', detail: `Verdict: ${word}`, start: grading.start, end: grading.end, time: grading.seconds, sealed: true },
+].filter(Boolean);
 
-function statusTone(status) {
-  if (status === 'passed') return 'pass';
-  if (status === 'failed') return 'fail';
-  return 'neutral';
-}
-const statusWord = (status) => (status === 'passed' ? 'PASS' : status === 'failed' ? 'FAIL' : 'NO VERDICT');
+const FILTERS = [['all', 'Everything'], ['director', 'Director log'], ['researcher', 'Researcher log']];
 
-function modelCallsIn(lane) {
-  return events.filter((e) => e.lane === lane && e.kind === 'model').length;
-}
-
-function Header() {
+function TraceRow({ r }) {
+  const [open, setOpen] = useState(false);
+  const text = <span className="tr-detail">{r.detail}</span>;
   return (
-    <div className="run-head">
-      <h1 className="run-title">{task.name}</h1>
-      <div className="run-head-meta">
-        <span className="muted">
-          {run.label ?? '–'} · {run.date ?? '–'}
-        </span>
-        <Badge tone={statusTone(run.status)}>{statusWord(run.status)}</Badge>
-      </div>
-    </div>
-  );
-}
-
-function TheTest() {
-  const gainTone = verdict?.verdict === 'pass' ? 'good' : verdict?.verdict === 'fail' ? 'bad' : '';
-  const check = task.check ?? {};
-  return (
-    <Card title="The test" className="run-test">
-      <div className="test-grid">
-        <div>
-          <div className="label">Goal</div>
-          <p>{task.goal}</p>
-        </div>
-        <div>
-          <div className="label">Hidden check (never shown to the agents)</div>
-          <p>
-            {METRIC_WORDS[check.metric] ?? check.metric ?? '–'}, {DIRECTION_WORDS[check.direction] ?? check.direction ?? '–'},
-            must gain at least {pct(check.min_gain)}
-          </p>
-        </div>
-        <div>
-          <div className="label">Result</div>
-          <dl className="result">
-            <div>
-              <dt>Original code</dt>
-              <dd className="big">{ms(verdict?.baseline_ms)}</dd>
-            </div>
-            <div>
-              <dt>Patched code</dt>
-              <dd className={`big ${gainTone}`}>{ms(verdict?.candidate_ms)}</dd>
-            </div>
-          </dl>
-          <div className={`gain ${gainTone}`}>gain {pct(verdict?.gain)}</div>
-          <p className="muted small">
-            Original and patched code were run alternately, three times each, after the agents finished.
-          </p>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function Anchors() {
-  const items = [
-    ['director-log', 'Director log'],
-    ['researcher-log', 'Researcher log'],
-    ['infrastructure', 'Infrastructure & cost'],
-    ['get-the-code', 'Get the code'],
-  ];
-  return (
-    <nav className="anchors" aria-label="On this page">
-      {items.map(([id, label]) => (
-        <a key={id} href={`#${id}`}>
-          {label}
-        </a>
-      ))}
-    </nav>
-  );
-}
-
-function DirectorRow({ icon, tone = '', children }) {
-  return (
-    <li className={`log-row ${tone}`.trim()}>
-      <span className="log-icon" aria-hidden="true">
-        {icon}
-      </span>
-      <span className="log-text">{children}</span>
+    <li className={`tr-row tr-${r.who} ${r.type ? `tr-${r.type}` : ''} ${open ? 'is-open' : ''}`}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="tr-title">{r.title}{r.failed ? ' ✕ failed' : ''}</span>
+        {r.sealed ? <Sealed as="span" className="tr-seal" note={null}>{text}</Sealed> : text}
+        <span className="tr-field" aria-hidden="true"><i style={{ left: `${(r.start / total) * 100}%`, width: `${((r.end - r.start) / total) * 100}%` }} /></span>
+        <span className="tr-time num">{r.time === undefined ? '' : seconds(r.time)}</span>
+        <span className="tr-cost num">{r.cost}</span>
+      </button>
     </li>
   );
 }
 
-function DirectorLog() {
-  const graded = lanes.find((l) => l.graded) ?? lanes.find((l) => l.name === run.graded_lane);
-  const firstLane = lanes[0]?.name;
+function Trace() {
+  const [filter, setFilter] = useState('all');
+  const shown = filter === 'all' ? rows : rows.filter((r) => r.who === filter);
+  const ticks = [0, 30, 60, 90, 120].filter((t) => t < total);
   return (
-    <section id="director-log" className="run-section">
-      <h2>Director log</h2>
-      <ul className="log-list">
-        {lanes.map((l) => (
-          <Fragment key={l.name}>
-            <DirectorRow icon="▸">Launched lane {l.name}</DirectorRow>
-            <DirectorRow icon="◔">
-              Lane ended: {CAP_WORDS[l.cap] ?? l.cap ?? 'no cap recorded'}, {modelCallsIn(l.name)} of{' '}
-              {task.caps?.model_calls ?? '–'}. Patch {kb(l.patch_bytes)}
-            </DirectorRow>
-          </Fragment>
-        ))}
-        {graded ? (
-          <DirectorRow icon="▷">
-            Sent to grading: {graded.name}
-            {graded.name === firstLane
-              ? run.events.some((e) => e.tool === 'dev_check')
-                ? ' (first lane)'
-                : ' (first lane; neither lane called the dev-check tool)'
-              : ''}
-          </DirectorRow>
-        ) : null}
-        <DirectorRow
-          icon={verdict?.verdict === 'pass' ? '✓' : verdict?.verdict === 'fail' ? '✕' : '–'}
-          tone={verdict?.verdict === 'pass' ? 'row-pass' : verdict?.verdict === 'fail' ? 'row-fail' : ''}
-        >
-          Verdict: {verdictWord ?? 'none recorded'}
-        </DirectorRow>
-      </ul>
-      <p className="muted small">The director called no model in this run.</p>
-    </section>
-  );
-}
-
-function eventLabel(e) {
-  return e.kind === 'tool' && e.tool ? `tool · ${e.tool}` : e.kind;
-}
-
-function LaneLog({ lane }) {
-  const rows = events.filter((e) => e.actor === 'researcher' && e.lane === lane.name);
-  return (
-    <div className="lane-block">
-      <h3>
-        Lane <code>{lane.name}</code>
-      </h3>
-      <ul className="events">
-        <li className="event event-head" aria-hidden="true">
-          <span>Type</span>
-          <span>Detail</span>
-          <span>Time</span>
-          <span>Cost</span>
-        </li>
-        {rows.map((e) => (
-          <li key={e.seq} className={`event event-${e.kind}`}>
-            <span className="event-kind">
-              {eventLabel(e)}
-              {e.kind === 'tool' && e.ok === false ? ' ✕ failed' : ''}
-            </span>
-            <span className="event-detail">{e.detail ?? '–'}</span>
-            <span className="event-num">{seconds(e.seconds)}</span>
-            <span className="event-num">{e.kind === 'model' ? usd(e.cost_micro_usd, 4) : ''}</span>
-          </li>
-        ))}
-        {rows.length === 0 ? <li className="event">No events recorded for this lane.</li> : null}
-      </ul>
-    </div>
-  );
-}
-
-function ResearcherLog() {
-  return (
-    <section id="researcher-log" className="run-section">
-      <h2>Researcher log</h2>
-      {lanes.map((l) => (
-        <LaneLog key={l.name} lane={l} />
-      ))}
-      <p className="muted small">
-        The agent can measure with its quick load script and tests. The verdict uses the hidden benchmark.
-      </p>
-    </section>
-  );
-}
-
-function Infrastructure() {
-  const t = run.totals ?? {};
-  const c = run.caps ?? {};
-  const ceiling = (task.caps?.minutes ?? NaN) * 60;
-  return (
-    <section id="infrastructure" className="run-section">
-      <h2>Infrastructure &amp; cost</h2>
-      <div className="two-col">
-        <Card title="What ran">
-          <p>
-            Local: director, researchers and verifier in one process. Agent commands ran in a bwrap sandbox without
-            network. Took {duration(run.duration_s)}. {t.model_calls ?? '–'} model calls, {usd(t.spent_micro_usd, 3)}{' '}
-            counted at a nominal price; the model was free, so nothing was billed.
-          </p>
-          <Meter
-            label="Model calls"
-            value={t.model_calls}
-            max={c.max_model_calls}
-            display={`${t.model_calls ?? '–'} / ${c.max_model_calls ?? '–'}`}
-          />
-          <Meter
-            label="Counted cost"
-            value={t.spent_micro_usd}
-            max={c.max_micro_usd}
-            display={`${usd(t.spent_micro_usd, 3)} / ${usd(c.max_micro_usd, 2)}`}
-          />
-          <Meter
-            label="Lane launches"
-            value={t.launches}
-            max={c.max_launches}
-            display={`${t.launches ?? '–'} / ${c.max_launches ?? '–'}`}
-          />
-          <Meter
-            label="Time"
-            value={run.duration_s}
-            max={ceiling}
-            display={`${duration(run.duration_s)} / ${task.caps?.minutes ?? '–'} min`}
-          />
-        </Card>
-        <Card className="cloud">
-          <div className="card-head">
-            <h2 className="card-title">Cloud</h2>
-            <Badge tone="pass">Built</Badge>
+    <section id="trace" className="on-petrol on-deep tr">
+      <div className="wrap">
+        <div className="tr-head">
+          <h2 className="title">Every step, in order.</h2>
+          <div className="tr-filter" role="group" aria-label="Show">
+            {FILTERS.map(([id, label]) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
           </div>
-          <p>
-            This recorded run was local. The lab also runs as a Cloud Run job, one execution per run. What stays between
-            runs: the job, a database, an image registry, one secret and one identity, set up with Terraform.
-          </p>
-        </Card>
+        </div>
+        <div className="tr-axis" aria-hidden="true">
+          <span>Type</span><span>Detail</span><span className="tr-ticks">{ticks.map((t) => <i key={t} style={{ left: `${(t / total) * 100}%` }}>{t} s</i>)}</span><span>Time</span><span>Cost</span>
+        </div>
+        <ol className="tr-list">{shown.map((r) => <TraceRow key={r.id} r={r} />)}</ol>
+        <div className="tr-notes mute">
+          <p>The director called no model in this run.</p>
+          <p>The agent can measure with its quick load script and tests. The verdict uses the hidden benchmark.</p>
+          <p>The record keeps how long each step took. Its place on the clock is the sum of the steps before it.</p>
+        </div>
       </div>
     </section>
   );
 }
 
-function GetTheCode() {
-  const patch = lanes.find((l) => l.graded) ?? lanes.find((l) => l.name === run.graded_lane);
-  const commands = [
+function Gauge({ label, value, max, used, cap }) {
+  return (
+    <li>
+      <span className="rn-g-label">{label}</span>
+      <p className="rn-g-num"><b>{used}</b> <span>/ {cap}</span></p>
+      <div className="rn-g-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} aria-valuetext={`${used} of ${cap}`}>
+        <i style={{ width: `${Math.min(100, (value / max) * 100)}%` }} />
+      </div>
+    </li>
+  );
+}
+
+function Commands() {
+  const [copied, setCopied] = useState(false);
+  const text = [
     `git clone ${site.repoUrl} agents-lab`,
     'cd agents-lab/examples/llm-chat-blocking && ./setup.sh',
     'cd repo && git apply ~/Downloads/request-path.patch',
   ].join('\n');
+  const copy = async () => { try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { /* the text can still be selected */ } };
   return (
-    <section id="get-the-code" className="run-section">
-      <h2>Get the code</h2>
-      <Card>
-        <div className="actions">
-          <a className="btn btn-primary" href="/request-path.patch" download>
-            Download patch ({kb(patch?.patch_bytes)})
-          </a>
-          <button type="button" className="btn" disabled>
-            Open pull request
-          </button>
-          <Badge tone="planned">Planned</Badge>
-        </div>
-        <pre className="commands">
-          <code>{commands}</code>
-        </pre>
-        <p className="warn">
-          <span aria-hidden="true">⚠ </span>Read the diff before you run it. A pass proves only what the checks test.
-        </p>
-        <details className="diff">
-          <summary>Show the diff</summary>
-          <pre className="diff-body">
-            <code>{run.diff || 'No diff recorded.'}</code>
-          </pre>
-        </details>
-      </Card>
-    </section>
+    <div className="rn-cmd">
+      <pre><code>{text}</code></pre>
+      <button type="button" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
+    </div>
   );
 }
 
 export default function Run() {
+  const check = task.check ?? {};
   return (
-    <Layout active="runs" tag="Recorded run">
-      <Header />
-      <TheTest />
-      <Anchors />
-      <DirectorLog />
-      <ResearcherLog />
-      <Infrastructure />
-      <GetTheCode />
-    </Layout>
+    <Shell active="runs">
+      <section className="rn-top on-petrol">
+        <div className="wrap">
+          <p className="rn-crumb"><a href="/runs/">Runs</a> <span className="mute">/ Recorded run</span></p>
+          <div className="rn-title">
+            <h1 className="title">{task.name}</h1>
+            <p><span className="mute">{run.label ?? '–'} · {run.date ?? '–'}</span> <Sealed as="span" className="rn-status" note={null}><Status kind={verdict.verdict}>{word}</Status></Sealed></p>
+          </div>
+          <div className="rn-test">
+            <div><h2 className="mute">Goal</h2><p className="lead">{task.goal}</p></div>
+            <Sealed className="rn-sealed">
+              <div className="rn-check"><h2 className="mute">Hidden check (never shown to the agents)</h2><p className="lead">{METRIC[check.metric] ?? check.metric}, {DIRECTION[check.direction] ?? check.direction}, must gain at least {pct(check.min_gain)}</p></div>
+              <dl className="rn-result">
+                <div><dt>Original code</dt><dd>{ms(verdict.baseline_ms)}</dd></div>
+                <div><dt>Patched code</dt><dd>{ms(verdict.candidate_ms)}</dd></div>
+                <div><dt>Gain</dt><dd>{pct(verdict.gain)}</dd></div>
+              </dl>
+              <p className="small mute">Original and patched code were run alternately, three times each, after the agents finished. <a href="/verdict/">Read the verdict</a></p>
+            </Sealed>
+          </div>
+          <nav className="rn-jump" aria-label="On this page">
+            <a href="#trace">Director and researcher log</a><a href="#infrastructure">Infrastructure &amp; cost</a><a href="#get-the-code">Get the code</a>
+          </nav>
+        </div>
+      </section>
+
+      <Trace />
+
+      <section id="infrastructure" className="band on-glass">
+        <div className="wrap rn-infra">
+          <h2 className="title">Infrastructure &amp; cost</h2>
+          <ul className="rn-gauges">
+            <Gauge label="Model calls" value={totals.model_calls} max={caps.max_model_calls} used={totals.model_calls} cap={caps.max_model_calls} />
+            <Gauge label="Counted cost" value={totals.spent_micro_usd} max={caps.max_micro_usd} used={usd(totals.spent_micro_usd, 3)} cap={usd(caps.max_micro_usd)} />
+            <Gauge label="Lane launches" value={totals.launches} max={caps.max_launches} used={totals.launches} cap={caps.max_launches} />
+            <Gauge label="Time" value={run.duration_s} max={(task.caps?.minutes ?? 0) * 60} used={duration(run.duration_s)} cap={`${task.caps?.minutes} min`} />
+          </ul>
+          <div className="rn-two">
+            <div><h3 className="head">What ran</h3><p>Local: director, researchers and verifier in one process. Agent commands ran in a bwrap sandbox without network. Took {duration(run.duration_s)}. {totals.model_calls ?? '–'} model calls, {usd(totals.spent_micro_usd, 3)} counted at a nominal price; the model was free, so nothing was billed.</p></div>
+            <div><h3 className="head">Cloud <Status kind="built" /></h3><p>This recorded run was local. The lab also runs as a Cloud Run job, one execution per run. What stays between runs: the job, a database, an image registry, one secret and one identity, set up with Terraform.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="get-the-code" className="band on-petrol">
+        <div className="wrap rn-code">
+          <div className="rn-code-text">
+            <h2 className="title">Take the patch.</h2>
+            <div className="actions">
+              <a className="btn" href="/request-path.patch" download>Download patch ({kb(graded?.patch_bytes)})</a>
+              <button type="button" className="btn" disabled>Open pull request</button><Status kind="planned" />
+            </div>
+            <p className="rn-warn"><Icon kind="limit" /><span>Read the diff before you run it. {PROVES}</span></p>
+          </div>
+          <Commands />
+          <details className="rn-diff"><summary className="head">Show the diff</summary><Diff text={run.diff} /></details>
+        </div>
+      </section>
+    </Shell>
   );
 }
-
-mount(Run);

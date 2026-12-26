@@ -1,0 +1,57 @@
+.walk { height: 420vh; position: relative; }
+.walk-pin { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
+.walk canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s ease; }
+.walk canvas.is-live { opacity: 1; }
+.walk-poster {
+  position: absolute; inset: 0 0 12% 34%;
+  background:
+    repeating-linear-gradient(90deg, #02141699 0 1px, transparent 4px 20px, #ffd9b01f 23px 25px, transparent 28px 31px, #02141699 32px),
+    radial-gradient(60% 60% at 55% 40%, #ff8a3a, #d4480f 38%, #13616a 78%, #0a383d);
+}
+.walk-shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, #031719cc, #03171966 34%, transparent 58%), linear-gradient(0deg, #04191c99, transparent 26%);
+}
+.walk-stage { position: absolute; inset: 0; will-change: opacity, transform; }
+.walk-1 { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; padding: 110px var(--gutter) clamp(30px, 5.5vh, 64px); gap: 26px; }
+.walk-1 h1 { max-width: 7.6em; font-size: clamp(3.1rem, min(8.1vw, 14.4vh), 9rem); }
+.walk-1 .lead { max-width: 31em; color: #d9ebe8; }
+.walk-early { color: var(--sodium-soft); position: absolute; right: var(--gutter); bottom: clamp(36px, 6vh, 74px); }
+.walk-2 { display: grid; grid-template-columns: 1fr 1fr; align-items: end; padding: 0 var(--gutter) 8vh; visibility: hidden; opacity: 0; }
+.walk-2 > div { max-width: 21em; display: grid; gap: 14px; }
+.walk-2 > div:last-child { justify-self: end; }
+.walk-2 .lead { color: #cfe5e2; }
+.walk-3 { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 30px; padding: 90px var(--gutter) 0; max-width: 46%; visibility: hidden; opacity: 0; }
+.walk-3 .title { font-size: clamp(2.4rem, 5.6vw, 6rem); }
+.walk-facts { display: grid; gap: 0; width: 100%; max-width: 25em; }
+.walk-facts div { display: grid; grid-template-columns: 6.4em 1fr; gap: 12px; padding: 13px 0; border-top: 1px solid #e9f5f340; }
+.walk-facts dt { color: #a9cbc8; }
+.walk-facts dd { font-weight: 560; }
+
+@media (max-width: 860px) {
+  .walk { height: 360vh; }
+  .walk-shade { background: linear-gradient(0deg, #04191c 8%, #04191ce6 34%, #04191c80 52%, transparent 70%); }
+  .walk-poster { inset: 0 0 42% 0; }
+  .walk-1 { padding-bottom: 26px; gap: 18px; }
+  .walk-1 h1 { font-size: clamp(2.5rem, 12vw, 4.6rem); max-width: none; text-wrap: wrap; }
+  .walk-1 .actions { width: 100%; }
+  .walk-1 .btn { flex: 1 1 auto; justify-content: center; padding: 0 1.1em; }
+  .walk-early { position: static; }
+  .walk-2 { grid-template-columns: 1fr; align-content: end; gap: 26px; padding-bottom: 5vh; }
+  .walk-2 > div:last-child { justify-self: start; }
+  .walk-2 .title { font-size: 2.1rem; }
+  .walk-2 .lead { font-size: 1.05rem; }
+  .walk-3 { max-width: none; justify-content: flex-end; padding-bottom: 6vh; gap: 20px; }
+}
+/* Without motion the three views are stacked and simply read top to bottom. */
+@media (prefers-reduced-motion: reduce) {
+  .walk { height: auto; }
+  .walk-pin { position: relative; height: auto; }
+  .walk canvas, .walk-poster, .walk-shade { height: 100svh; bottom: auto; }
+  .walk-poster { top: 0; height: 88svh; }
+  .walk-stage { position: relative; inset: auto; visibility: visible; opacity: 1; padding-block: 90px; }
+  .walk-1 { min-height: 100svh; }
+  .walk-2 { align-items: start; }
+  .walk-3 { max-width: 60em; }
+}
+@media (scripting: none) { .walk { height: auto; } .walk-pin { height: auto; position: relative; } .walk-stage { position: relative; visibility: visible; opacity: 1; padding-block: 90px; } .walk-1 { min-height: 100svh; } }

@@ -1,0 +1,15 @@
+.sealed { position: relative; border-radius: inherit; }
+.sealed-in { display: block; transition: filter .5s var(--out), opacity .5s var(--out); height: 100%; }
+.sealed-pane {
+  position: absolute; inset: -12px; border-radius: 14px; pointer-events: none; opacity: 0; transform: scaleX(.02); transform-origin: left;
+  transition: transform .75s var(--out), opacity .25s;
+  background: repeating-linear-gradient(90deg, var(--rib-dark) 0 1px, transparent 3px 8px, var(--rib) 10px 11px, transparent 13px 15px, var(--rib-dark) 16px);
+  backdrop-filter: blur(5px);
+}
+.is-sealed > .sealed-in { user-select: none; filter: url(#flute) blur(1px); opacity: .85; }
+.is-sealed > .sealed-pane { opacity: 1; transform: none; }
+.sealed-note {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 2; width: max-content; max-width: calc(100% - 16px); text-align: center;
+  font: 560 .85rem/1.3 var(--sans); color: #1d0b00; background: var(--sodium); border-radius: 999px; padding: .55em 1.1em;
+}
+.on-sodium .sealed-note { background: #1d0b00; color: #ffd9b0; }

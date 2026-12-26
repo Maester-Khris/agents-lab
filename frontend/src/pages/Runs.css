@@ -1,26 +1,53 @@
-.page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.page-head h1 { margin: 0; }
-.planned-action { display: flex; align-items: center; gap: 8px; }
-.btn-disabled { font: inherit; font-weight: 500; padding: 8px 16px; border-radius: var(--radius); border: 1px solid transparent; background: var(--accent); color: #fff; opacity: 0.45; cursor: not-allowed; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.chip { font: inherit; font-size: 0.875rem; font-weight: 500; padding: 6px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
-.chip[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
-.muted { color: var(--muted); font-size: 0.875rem; }
-.runs-table { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.run-head, .run-row { display: grid; grid-template-columns: minmax(0, 2.4fr) 1fr 1fr 1fr 1.4fr 0.8fr; gap: 12px; align-items: center; padding: 12px 16px; }
-.run-head { background: #f0f1ec; color: var(--muted); font-size: 0.875rem; border-bottom: 1px solid var(--line); }
-.run-list { list-style: none; margin: 0; padding: 0; }
-.run-row + .run-row { border-top: 1px solid var(--line); }
-.run-cell { min-width: 0; }
-.run-name { display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); font-weight: 500; }
-.run-note { font-family: var(--sans); font-weight: 400; font-size: 0.8125rem; color: var(--muted); }
-.run-gain { font-family: var(--mono); color: var(--pass); font-weight: 500; }
-.run-num { font-family: var(--mono); font-size: 0.875rem; }
-.run-date { color: var(--muted); font-family: var(--mono); font-size: 0.875rem; }
+.ru { padding: 150px 0 var(--band); }
+.ru-top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 30px clamp(30px, 6vw, 110px); align-items: end; }
+.ru-top h1 { font-size: clamp(3.4rem, 11.4vw, 12rem); }
+.ru-inline { display: inline-block; } .ru-inline.is-sealed > .sealed-in { filter: url(#flute-wide) blur(5px); }
+.ru-say { display: grid; gap: 24px; }
+.ru-tools { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; margin-top: clamp(50px, 6vw, 96px); }
+.ru-filter { display: flex; background: #06201f14; border-radius: 13px; padding: 4px; }
+.ru-filter button { display: flex; align-items: center; gap: .45em; min-height: 44px; padding: 0 18px; border-radius: 10px; font-weight: 560; }
+.ru-filter svg { width: 1em; }
+.ru-filter button[aria-pressed='true'] { background: var(--petrol-900); color: #e9f5f3; }
 
-@media (max-width: 760px) {
-  .run-head { display: none; }
-  .run-row { grid-template-columns: 1fr 1fr; gap: 8px 12px; }
-  .run-name { grid-column: 1 / -1; }
-  .run-cell[data-label]::before { content: attr(data-label); display: block; font-family: var(--sans); font-size: 0.75rem; color: var(--muted); }
+.ru-chart { --cols: minmax(210px, 24%) minmax(0, 1fr) minmax(190px, 19%); --gap: clamp(20px, 2.6vw, 46px); margin-top: 34px; }
+.ru-axis, .ru-row { display: grid; grid-template-columns: var(--cols); gap: var(--gap); }
+.ru-axis { color: var(--mute); font-size: .92rem; padding-bottom: 12px; }
+.ru-axis div { position: relative; }
+.ru-axis b { font-weight: 400; }
+.ru-axis em { position: absolute; left: var(--bar); margin-left: clamp(30px, 6vw, 90px); font-style: normal; font-weight: 600; color: var(--hot); white-space: nowrap; }
+.ru-axis em::before { content: ''; position: absolute; right: calc(100% + 8px); top: 50%; width: calc(clamp(30px, 6vw, 90px) - 8px); border-top: 2px solid var(--hot); }
+.ru-row { position: relative; min-height: clamp(116px, 10.4vw, 168px); border-top: 1px solid var(--line); }
+.ru-row:last-child { border-bottom: 1px solid var(--line); }
+.ru-name { display: flex; flex-direction: column; justify-content: center; padding: 16px 0; gap: 3px; line-height: 1.4; }
+.ru-name .sealed-pane { inset: 0 -6px; border-radius: 6px; }
+.ru-name a { text-decoration: none; }
+.ru-name a::after { content: ''; position: absolute; inset: 0; }
+.ru-open { font-weight: 600; color: var(--hot); margin-top: 4px; }
+.ru-gain { position: relative; border-radius: 0; }
+.ru-field { position: relative; height: 100%; min-height: 92px; }
+/* The bar every patch has to clear runs down through all the rows. */
+.ru-field::after { content: ''; position: absolute; top: -1px; bottom: 0; left: var(--bar); border-left: 2px solid var(--hot); }
+.ru-bar { position: absolute; left: 0; top: 12px; bottom: 12px; border-radius: 0 4px 4px 0; background: repeating-linear-gradient(90deg, #0f5a62 0 11px, #1a7276 15px, #0f5a62 18px); }
+.ru-fail .ru-bar { background: repeating-linear-gradient(90deg, #ab2413 0 5px, #d9614f 8px, #ab2413 10px); }
+.ru-value { position: absolute; top: 50%; translate: 0 -50%; padding-left: 16px; display: flex; flex-direction: column; line-height: 1.1; }
+.ru-value strong { font-size: clamp(1.8rem, 3.3vw, 3.4rem); font-weight: 600; font-stretch: 114%; letter-spacing: -.045em; }
+.ru-pass .ru-value { translate: -100% -50%; padding: 0 20px 0 0; color: #fff; text-align: right; align-items: flex-end; }
+.ru-pass .ru-value .status { color: #d3fbea; }
+.ru-fail .ru-value { left: var(--bar) !important; }
+.ru-uses { display: grid; align-content: center; gap: 16px; font-size: .95rem; }
+.ru-use { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; }
+.ru-use > .num { font-weight: 560; }
+.ru-use i { grid-column: 1 / -1; height: 6px; border-radius: 2px; background: linear-gradient(90deg, var(--fg) calc(var(--u) * 100%), #06201f1f 0); }
+.ru-row.is-open { background: linear-gradient(90deg, transparent, #f1f7f6 12%, #f1f7f6 88%, transparent); }
+.ru-row.is-open:hover .ru-bar { filter: brightness(1.18); }
+@media (max-width: 860px) {
+  .ru { padding-top: 116px; }
+  .ru-top { grid-template-columns: 1fr; }
+  .ru-axis > span { display: none; }
+  .ru-axis, .ru-row { grid-template-columns: 1fr; }
+  .ru-axis em { margin-left: 34px; } .ru-axis em::before { width: 28px; } .ru-axis b { display: none; } .ru-axis div { height: 24px; }
+  .ru-row { gap: 0; padding: 8px 0 20px; }
+  .ru-field { height: 92px; }
+  .ru-uses { grid-template-columns: 1fr 1fr; gap: 22px; padding-top: 14px; }
+  .ru-use { grid-template-columns: 1fr; }
 }
