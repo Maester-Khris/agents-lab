@@ -13,7 +13,13 @@ from urllib.parse import urlparse
 
 PAGES = ["index.html", "runs/index.html", "run/index.html", "verdict/index.html",
          "task-pack/index.html", "decisions/index.html",
-         "how-it-works/index.html", "threat-model/index.html"]
+         "how-it-works/index.html", "threat-model/index.html", "blog/index.html",
+         "blog/graded-apart/index.html",
+         "blog/nine-runs/index.html",
+         "blog/two-doors/index.html",
+         "blog/stop-before-the-call/index.html",
+         "blog/killed-and-resumed/index.html",
+         "blog/one-job-two-permissions/index.html"]
 OG_PROPS = ["og:title", "og:type", "og:description", "og:url", "og:image",
             "og:image:width", "og:image:height", "og:image:alt"]
 ICONS = {"favicon.ico": None, "icon.svg": None, "apple-touch-icon.png": (180, 180),

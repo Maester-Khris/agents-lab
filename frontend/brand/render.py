@@ -3,6 +3,9 @@
 
 Needs google-chrome (headless), Pillow and `npm install` (for the font). brand/wall.jpg is a still of the home page scene. Card numbers come from src/data/run.json,
 the site name from site.config.js. Run from anywhere: python3 brand/render.py
+
+With `blog` it renders only the blog's cards. Titles come from src/blog/posts.js and the drawings from the built index
+page, so build first: npm run build && python3 brand/render.py blog && npm run build
 """
 import json
 import re
@@ -91,6 +94,34 @@ def squeeze(path):
         sys.exit(f"{path.name} is still over {MAX_CARD_BYTES} bytes")
 
 
+def blog_cards():
+    built = ROOT / "dist/blog/index.html"
+    if not built.exists():
+        sys.exit("dist/blog/index.html is missing: run npm run build first")
+    plates = re.findall(r'<svg class="plate".*?</svg>', built.read_text(), re.S)
+    script = "import { POSTS } from './src/blog/posts.js'; console.log(JSON.stringify(POSTS.map((p) => [p.slug, p.title])))"
+    out = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, check=True, capture_output=True, text=True)
+    posts = json.loads(out.stdout)
+    if len(plates) != len(posts):
+        sys.exit(f"{len(plates)} drawings for {len(posts)} posts: build again")
+    cards = [("blog", "What building an agent harness taught us", "".join(plates), "all")]
+    cards += [(f"blog-{slug}", title.replace("Cloud Run", "Cloud&nbsp;Run"), plate, "") for (slug, title), plate in zip(posts, plates)]
+    with tempfile.TemporaryDirectory() as t:
+        tmp = Path(t)
+        shutil.copy(BRAND / "logo.svg", tmp / "logo.svg")
+        shutil.copy(FONT, tmp / "mona-sans.woff2")
+        for name, title, drawing, css in cards:
+            html = (BRAND / "blog-card.html").read_text()
+            for token, val in (("@TITLE@", title), ("@NAME@", site_name()), ("@CLASS@", css), ("@PLATES@", drawing)):
+                html = html.replace(token, val)
+            page = tmp / f"{name}.html"
+            page.write_text(html)
+            target = PUBLIC / "og" / f"{name}.png"
+            chrome_shot(page, target, 1200, 627)
+            squeeze(target)
+    print(f"rendered {len(cards)} blog cards into", PUBLIC / "og")
+
+
 def main():
     (PUBLIC / "og").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as t:
@@ -134,4 +165,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    blog_cards() if sys.argv[1:] == ["blog"] else main()
