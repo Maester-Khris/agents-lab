@@ -50,7 +50,7 @@ export default function StopBeforeTheCall() {
       <Section title="What the gate does not cover">
         <Limits>
           <p>Compute. The job’s time limit bounds it, and the gate does not count it.</p>
-          <p>A call that costs more than its reserve. The real cost is recorded and refuses the calls after it, but that one is paid.</p>
+          <p>A call that costs more than its reserve. It is paid, and its real cost counts against the cap. Later calls are refused only once their own reserve no longer fits under it.</p>
           <p>Processes that share no log. By default a local run keeps its log in memory, and its caps end with the process.</p>
           <p>Waste. Two paid runs stayed far under the money cap, but both researchers of the second used every one of their ten model calls.</p>
         </Limits>

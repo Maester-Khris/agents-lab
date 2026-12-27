@@ -6,7 +6,7 @@ export default function OneJobTwoPermissions() {
     <Post
       slug="one-job-two-permissions"
       lead="An agent run is untrusted code with a budget. This is how little of Google Cloud it takes today, and what that setup still lacks."
-      built="One Cloud Run job, set up by Terraform. Its identity may keep run records and read one secret."
+      built="One Cloud Run job, set up by Terraform. Its identity may read and write the project’s Firestore, and read one secret."
       seen="Two paid runs on 24 Dec 2026, and a self-check of the current sandboxes in the job on 26 Dec."
       open="A separate identity for candidate code, memory limits, tracing, a budget halt, and CI."
     >
@@ -19,7 +19,7 @@ export default function OneJobTwoPermissions() {
 
       <Section title="Two grants, and a key we never typed into Terraform">
         <Claim by={<><Receipt kind="code" file="infra/main.tf" /><Receipt kind="test" file="infra/tests/job.tftest.hcl">Nine offline tests with a mocked provider pin the grants and the wiring.</Receipt></>}>
-          <p>A job deployed without an identity runs as the project’s default one, and that can come with the Editor role. So the job names its own. It has two grants: read and write run records in Firestore, and read one secret, the model key.</p>
+          <p>A job deployed without an identity runs as the project’s default one, and that can come with the Editor role. So the job names its own. It has two grants. One lets it read one secret, the model key. The other is Firestore’s ordinary user role. We use it for run records, but it covers the whole project: the job could read and write any data kept in Firestore there.</p>
           <p>Terraform creates the secret empty. Its value is added by hand, so it is in neither the repository nor the Terraform state.</p>
         </Claim>
         <Code of="job" />
@@ -54,7 +54,7 @@ export default function OneJobTwoPermissions() {
       <Section title="The wall that is missing">
         <p>Candidate code runs in the same container as the model key and the job’s identity, and only bwrap keeps them apart. We accepted that to get a first verdict. The decision for later is that candidate code gets an identity with no roles and no network.</p>
         <Claim by={<><Receipt kind="unpublished">Trial of 26 Dec 2026: three runs of one script, no model call.</Receipt><Receipt kind="code" file="lab/host/verdict.py">Grading takes the sandbox to use as an argument.</Receipt></>}>
-          <p>The nearest step is Cloud Run’s own sandbox, a pre-release feature. In a trial it kept the job’s files, environment and network out of reach, and its memory and process limits held. But bwrap would not start inside it, and <a href="/blog/graded-apart/">grading a service apart</a> needs sandboxes within a sandbox.</p>
+          <p>The nearest step is Cloud Run’s own sandbox, a pre-release feature. In a trial it kept the job’s files, environment and network out of reach, and the limits we set, on each process’s memory and on the number of processes, held. Nothing limited the memory of the sandbox as a whole, which it shares with the job. But bwrap would not start inside it, and <a href="/blog/graded-apart/">grading a service apart</a> needs sandboxes within a sandbox.</p>
           <p>So the plan has narrowed. Agents’ commands and the dev check can move there, and grading a service stays in bwrap. Grading already runs its commands in whichever sandbox it is handed. The Cloud Run one is not written yet, and no run uses it.</p>
         </Claim>
       </Section>
@@ -64,7 +64,7 @@ export default function OneJobTwoPermissions() {
           <p>No tracing. What we know about a run is its event log.</p>
           <p>No budget halt and no CI. Tests, builds and deploys are run by hand.</p>
           <p>A killed job is lost. <a href="/blog/killed-and-resumed/">Resume</a> works on one machine only.</p>
-          <p>Two passes of one example task. They show that the path works end to end, not how often.</p>
+          <p>Two runs of one example task. They show that the path works end to end, not how often.</p>
         </Limits>
       </Section>
     </Post>

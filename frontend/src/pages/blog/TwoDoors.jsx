@@ -5,16 +5,17 @@ export default function TwoDoors() {
   return (
     <Post
       slug="two-doors"
-      lead="Agents’ commands run without network, without our files and with a cleared environment. Both of these holes were there anyway."
-      built="An empty environment for the sandbox itself, a filter on three system calls, and a self-check that tries every door."
+      lead="In our main runner, agents’ commands get no network, none of our files and a cleared environment. Both of these holes were there anyway."
+      built="An empty environment for the sandbox itself, a filter on three system calls, and a self-check that tries both from inside before a paid run."
       seen="In tests with throwaway keys on one x86_64 machine, and in a Cloud Run job’s self-check on 26 Dec 2026."
       open="The filter’s aarch64 numbers have never run. Nothing limits memory or process count."
     >
       <Section title="What was already shut">
         <Claim by={<Receipt kind="code" file="lab/host/verdict.py">One function lists what a sandbox may see.</Receipt>}>
-          <p>Every command an agent runs, and every patch we grade, goes through <a href="https://github.com/containers/bubblewrap">bubblewrap</a> (<code>bwrap</code>). The command gets namespaces of its own, a network with no way out, a read-only <code>/usr</code>, an empty <code>/tmp</code> and the repo. The process that starts it holds the model key.</p>
+          <p>This is about runs of <code>run_local.py</code>, on a laptop or in the Cloud Run job. There, every command an agent runs goes through <a href="https://github.com/containers/bubblewrap">bubblewrap</a> (<code>bwrap</code>). The command gets namespaces of its own, a network with no way out, a read-only <code>/usr</code>, an empty <code>/tmp</code> and the repo. The process that starts it holds the model key.</p>
+          <p>Our other way to run, a local minikube cluster, is not covered here. Agents there work in a pod that does have network access.</p>
         </Claim>
-        <Figure caption="The first of the open ones was shut on 24 Dec 2026, the other two on 25 Dec."><Doors /></Figure>
+        <Figure caption="Runs of run_local.py. The first of the open ones was shut on 24 Dec 2026, the other two on 25 Dec."><Doors /></Figure>
       </Section>
 
       <Section title="Door one: the sandbox’s own process">

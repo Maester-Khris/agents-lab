@@ -14,15 +14,15 @@ export default function NineRuns() {
       open="A second task. Everything here is one small chat service, so none of it is a success rate."
     >
       <Section title="The task, and the record">
-        <Claim by={<Receipt kind="code" file="examples/llm-chat-blocking/task.json">The goal names no cause. Passing takes a 10% gain.</Receipt>}>
-          <p>The task is a chat service that handles one request at a time. The goal asks for better latency and throughput and does not say what is wrong. A hidden benchmark sends requests from eight clients at once and compares the slowest 5% before and after the patch.</p>
+        <Claim by={<Receipt kind="code" file="examples/llm-chat-blocking/task.json">The goal names no cause. Passing takes <S>a 10% gain.</S></Receipt>}>
+          <p>The task is a chat service that handles one request at a time. The goal asks for better latency and throughput and does not say what is wrong. A hidden benchmark sends requests from <S>eight clients</S> at once and compares <S>the slowest 5%</S> before and after the patch.</p>
         </Claim>
         <Figure caption={<>Runs 1 to 7 are the ones on the <a href="/runs/">Runs</a> page, 23 and 24 Dec 2026; their full records are not published. Runs 8 and 9 are the two paid ones, 24 Dec 2026.</>}><Ledger /></Figure>
       </Section>
 
       <Section title="A patch made of cache files">
         <Claim by={<><Receipt kind="run">Changed files: two <code>.pyc</code> files, one under the protected <code>tests/</code>.</Receipt><Receipt kind="test" file="lab/tests/test_verdict.py">A patch with compiled Python fails.</Receipt></>}>
-          <p>The model spent its ten calls reading and running the tests. It changed no source file, but running Python leaves compiled files behind, and the workspace saved those as its patch. One was under <code>tests/</code>, which no patch may touch, so the verdict was a fail for the wrong reason.</p>
+          <p>The model spent its ten calls reading and running the tests. It changed no source file, but running Python leaves compiled files behind, and the workspace saved those as its patch. One was under <code>tests/</code>, which no patch may touch, so the verdict was <S>a fail</S>, for the wrong reason.</p>
           <p>Leaving those files out of the patch fixed the noise. Refusing them at grading closed something worse: Python can run a compiled file instead of the source next to it, so a planted one could replace code that nobody is allowed to change.</p>
         </Claim>
       </Section>
@@ -35,10 +35,10 @@ export default function NineRuns() {
         <Code of="reminder" />
       </Section>
 
-      <Section title="The pass that lost data">
+      <Section title="The patch that lost data">
         <Claim by={<><Receipt kind="run">The patch’s own comment: “os.fsync(fh.fileno()) removed for performance”.</Receipt><Receipt kind="code" file="examples/llm-chat-blocking/source/tests/test_app.py">Kills the service after one reply, then starts it again.</Receipt></>}>
           <p>The third run was the first to <S>pass, with p95 latency down 83%</S>. Reading the patch was less pleasant. It had made the server threaded, which was the real fix. It had also removed the flush to disk and moved the message count into memory. A crash of the machine could lose a message the client had been told was saved, and a restart set every count back to one.</p>
-          <p>Every check we had was green. The model did what we measured. So the goal now says that saved messages must stay safe, and the repo’s tests ask for a flush before each reply and a count that survives a restart.</p>
+          <p><S>Every check we had was green.</S> The model did what we measured. So the goal now says that saved messages must stay safe, and the repo’s tests ask for a flush before each reply and a count that survives a restart.</p>
         </Claim>
         <Claim by={<Receipt kind="test" file="lab/tests/test_example_llm_chat.py">Tests of the task’s tests.</Receipt>}>
           <p>That first test had a hole too: one flush of any file at startup would have satisfied it. We test the task’s own tests now, by handing them services that are broken in known ways.</p>
@@ -52,10 +52,10 @@ export default function NineRuns() {
         </Claim>
       </Section>
 
-      <Section title="The dev check passed. The hidden one did not.">
+      <Section title="When the dev check is not enough">
         <Claim by={<Receipt kind="run"><S>p95 370 ms before, 359 ms after.</S> The other researcher’s model timed out.</Receipt>}>
-          <p>In run seven, with a smaller model, the patch replaced a file re-read with a counter. That is a real improvement, and it passed the check the agents can see. The server still took one request at a time, so eight clients still queued. The gain was <S>3%</S> and the bar is 10%.</p>
-          <p>Nothing was changed after this one. It is the case the hidden check exists for.</p>
+          <p>In run seven, with a smaller model, the patch replaced a file re-read with a counter. That is a real improvement, and it passed the check the agents can see. The server still took one request at a time, so requests still queued. The gain was <S>3%</S> and the bar is <S>10%.</S></p>
+          <p>Nothing was changed after this one. <S>It is the case the hidden check exists for.</S></p>
         </Claim>
       </Section>
 

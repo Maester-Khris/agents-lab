@@ -42,11 +42,11 @@ export function Scores() {
 const STORY = {
   'Smoke run': ['The patch held only Python’s cache files.', 'Compiled files stay out of a patch, and one that holds any fails.'],
   'Smoke run 2': ['The model wrote its tool calls as text. No patch.', 'One reminder to use the tools, before the reply counts as “finished”.'],
-  'Smoke run 3': ['The patch was fast because it dropped the flush to disk.', 'The repo’s tests ask for a flush before each reply, and counts that survive a restart.'],
+  'Smoke run 3': ['The patch dropped the flush to disk to go faster.', 'The repo’s tests ask for a flush before each reply, and counts that survive a restart.'],
   'Smoke run 4': ['Same task, flush kept.', null],
   'Smoke run 5': ['Two researchers, the settings shown on this site.', null],
   'Smoke run 6': ['The provider answered 404, then 429. No patch.', 'A 429 is waited out: 30 seconds, then 90.'],
-  'Smoke run 7': ['The patch passed the dev check and missed the bar.', null],
+  'Smoke run 7': ['A smaller model. The patch passed the dev check, and the server still took one request at a time.', null],
 };
 const LEDGER = [
   ...runs.toReversed().map((r, i) => ({ n: i + 1, where: 'local', calls: r.model_calls, status: r.status, gain: r.gain, story: STORY[r.label] })),
@@ -158,7 +158,7 @@ export function JobMap() {
         <p className="job-sand"><b>bwrap sandboxes</b> agents’ commands and patched code. No network, no environment.</p>
       </div>
       <ul className="job-out">
-        <li><b>Run records in Firestore</b><span>may read and write</span></li>
+        <li><b>Firestore, for run records</b><span>may read and write everything in it</span></li>
         <li><b>The model key secret</b><span>may read this one secret</span></li>
         <li className="job-net"><b>The model provider</b><span>over the internet, no Google permission involved</span></li>
       </ul>
