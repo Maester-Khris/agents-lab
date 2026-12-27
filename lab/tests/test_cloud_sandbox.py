@@ -91,6 +91,7 @@ sys.exit(1 if done.returncode else 0)
 class Stand:
     def __init__(self, root: Path):
         self.root = root
+        root.mkdir(parents=True, exist_ok=True)
         self.share = root / "share"
         self.repo = self.share / "lanes" / "r" / "a" / "repo"
         self.repo.mkdir(parents=True)

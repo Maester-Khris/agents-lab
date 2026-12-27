@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -30,6 +31,8 @@ from typing import NamedTuple
 from contract import Model  # first: it puts the host and wrapper folders on the path
 import brief
 import taskpack
+import verdict
+from cloud_sandbox import CloudSandbox
 from director_adk import Director
 from director_start import DirectorConfig
 from models import DEFAULTS, Preset
@@ -37,6 +40,7 @@ from researcher import run_lane
 from resume import Refused, check_pack, check_replay, lock_folder, read_run_id, write_run_id
 from runlog import FINAL, FirestoreStore, LeaseHeld, MemoryStore, StaleWriter, StoreUnavailable
 from verifier import Verifier
+from workspace import Workspace
 
 LEASE_SECONDS, RENEW_SECONDS = 60, 15
 
@@ -77,6 +81,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--store", choices=("memory", "firestore"), default="memory",
                         help="only a run in firestore can be resumed after a kill")
     parser.add_argument("--run-id", help="required with --store firestore, and new each time")
+    parser.add_argument("--sandbox", choices=("bwrap", "cloud-run"), default="bwrap",
+                        help="where commands and checks run; the final check of a served pack stays in bwrap")
     return parser
 
 
@@ -120,10 +126,38 @@ def _models(args) -> tuple[Model, Model]:
     return model(researcher, args.key_env), model(director, args.key_env if same_address else "")
 
 
-def _director(store, config: DirectorConfig, out: Path) -> Director:
-    return Director(store, config, run_lane=run_lane,
+def _director(store, config: DirectorConfig, out: Path, sandbox=None) -> Director:
+    def runner(command, repo, timeout):
+        return sandbox.run(command, repo, timeout=timeout)
+
+    workspace_factory = Workspace if sandbox is None else (
+        lambda brief_dir, lane_root: Workspace(brief_dir, lane_root, runner=runner)
+    )
+    return Director(store, config, run_lane=run_lane, workspace_factory=workspace_factory,
                     verifier_factory=lambda run_id, **kw: Verifier(out / "holdout", out / "brief" / "repo.bundle",
-                                                                   store, run_id, **kw))
+                                                                   store, run_id, sandbox=sandbox, **kw))
+
+
+def _cloud_sandbox() -> CloudSandbox:
+    """The Cloud Run sandbox, once it has shown that it runs a command on the shared volume: before any money is spent."""
+    sandbox = CloudSandbox()
+    missing = f"--sandbox cloud-run needs {sandbox.cli} and {sandbox.scratch}"
+    if not Path(sandbox.cli).is_file() or not Path(sandbox.scratch).is_dir():
+        raise ValueError(missing)
+    probe = None
+    try:
+        probe = Path(tempfile.mkdtemp(prefix="probe-", dir=sandbox.scratch))
+        word = uuid.uuid4().hex
+        (probe / "word").write_text(word)
+        code, out, err, _ = sandbox.run("cat word", probe, timeout=60)
+        if (code, out) != (0, word):
+            raise ValueError(f"{missing}: its probe failed: {err.strip() or f'exit {code}'}")
+    except (OSError, verdict.SandboxUnavailableError) as err:
+        raise ValueError(f"{missing}: {err}") from err
+    finally:
+        if probe is not None:
+            verdict._remove_tree(probe)
+    return sandbox
 
 
 def _start(argv: list[str], complete) -> Held:
@@ -133,17 +167,20 @@ def _start(argv: list[str], complete) -> Held:
     kept = args.store == "firestore"
     if kept and not args.run_id:
         raise ValueError("--store firestore needs --run-id: its runs outlive the process")
+    sandbox = _cloud_sandbox() if args.sandbox == "cloud-run" else None
     run_id, owner = args.run_id or "local", uuid.uuid4().hex
     store = FirestoreStore() if kept else MemoryStore()
     model, director_model = _models(args)
+    # The volume outlives a run's work folder, and a memory run is always "local": each process gets lanes of its own.
+    work_root = work / "lanes" if sandbox is None else Path(sandbox.scratch) / "lanes" / owner
     config = DirectorConfig(round(args.max_usd * 1e6), args.max_model_calls, model, director_model,
-                            args.token_ceiling, out / "brief", work / "lanes", complete=complete,
+                            args.token_ceiling, out / "brief", work_root, complete=complete,
                             director_briefs=args.director_briefs)
     lock_folder(work, new=True)
     brief.split(args.pack_dir, out)
-    if kept:
+    if kept and sandbox is None:
         write_run_id(work, run_id)
-    director = _director(store, config, out)
+    director = _director(store, config, out, sandbox)
     _, created = director.start(run_id, taskpack.load(out / "brief"))
     if not created:
         (work / "run-id.json").unlink(missing_ok=True)  # that run is not this folder's
@@ -237,7 +274,7 @@ def _write_log(held: Held) -> dict:
 
 
 def _stopped(why: str, work: Path | str) -> int:
-    print(f"stopped without a verdict: {why}. To go on with a Firestore run: run_local.py resume {work}",
+    print(f"stopped without a verdict: {why}. To go on with a Firestore run (not one in --sandbox cloud-run): run_local.py resume {work}",
           file=sys.stderr)
     return 3
 

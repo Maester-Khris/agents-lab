@@ -19,6 +19,7 @@ from contract import FakeModel
 from helpers import make_repo
 from runlog import FirestoreStore, LeaseHeld, MemoryStore, StoreUnavailable
 from test_cloud_end_to_end import SCORE, lane_script
+from test_cloud_sandbox import Stand
 
 
 def pack(root):
@@ -512,3 +513,76 @@ def test_an_unexpected_error_does_not_end_the_renewing(monkeypatch, capsys):
     run_local._renew(run_local.Held(Store(), "r", None, None, "owner", 1), stop)
     said = capsys.readouterr().err
     assert len(calls) == 2 and "PermissionError" in said and "secret words" not in said
+
+
+# --- the second sandbox ---
+
+
+@pytest.fixture
+def cloud(tmp_path, monkeypatch):
+    """The Cloud Run sandbox, as test_cloud_sandbox.py stands it in."""
+    stand = Stand(tmp_path / "platform")
+    monkeypatch.setattr(run_local, "CloudSandbox", lambda: stand.sandbox)
+    return stand
+
+
+def test_bwrap_is_the_default_sandbox(tmp_path):
+    assert run_local._parser().parse_args(argv(tmp_path, tmp_path)).sandbox == "bwrap"
+
+
+def test_the_cloud_sandbox_gets_the_commands_and_the_final_check(tmp_path, cloud, capsys):
+    work = tmp_path / "work"
+    model = FakeModel(lane_script("50\n"))
+    given = argv(pack(tmp_path / "pack"), work, sandbox="cloud-run")
+    assert run_local.main(given, complete=model) == 0
+    assert capsys.readouterr().out.startswith("passed")
+    calls = [call["argv"] for call in cloud.calls()]
+    assert any(c[-1] == "cat value.txt" for c in calls)  # the lane's own command, through its workspace
+    assert any(c[-1] == "python3 hidden/score.py" and "--workdir=/pack" in c for c in calls)
+    log = json.loads((work / "run.json").read_text())
+    assert [e["response"]["sandbox"] for e in log["events"]
+            if e["node"] == "verifier-final" and e["step"] == "final"] == ["cloud-run"]
+    # The lanes are on the shared volume; the pack and the hidden check are not.
+    assert len(list(cloud.share.glob("lanes/*/local/alpha/repo"))) == 1
+    assert not (work / "lanes").exists() and (work / "pack" / "holdout").is_dir()
+    assert not list(cloud.share.rglob("score.py"))
+
+
+@pytest.mark.parametrize("missing", ["program", "volume"])
+def test_a_missing_cloud_sandbox_stops_before_the_run_exists(tmp_path, cloud, capsys, missing):
+    if missing == "program":
+        (cloud.root / "sandbox").unlink()
+    else:
+        shutil.rmtree(cloud.share)
+    model, work = FakeModel([]), tmp_path / "work"
+    given = argv(pack(tmp_path / "pack"), work, sandbox="cloud-run")
+    assert run_local.main(given, complete=model) == 2
+    assert "cloud-run" in capsys.readouterr().err and not model.calls and not (work / "run.json").exists()
+
+
+def test_a_run_in_the_cloud_sandbox_cannot_be_resumed(tmp_path, cloud, capsys, firestore_client, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test")
+    work = tmp_path / "work"
+    given = argv(pack(tmp_path / "pack"), work, sandbox="cloud-run", store="firestore",
+                 **{"run-id": f"run-{uuid.uuid4().hex}"})
+    assert run_local.main(given, complete=FakeModel(lane_script("50\n"))) == 0
+    assert not (work / "run-id.json").exists()
+    assert run_local.main(["resume", str(work)], complete=FakeModel([])) == 2
+
+
+def test_a_second_run_does_not_start_from_the_first_runs_files(tmp_path, cloud):
+    source = pack(tmp_path / "pack")
+    first = argv(source, tmp_path / "one", sandbox="cloud-run")
+    assert run_local.main(first, complete=FakeModel(lane_script("50\n"))) == 0
+    changes_nothing = ["plan", {"name": "clone", "args": {}}, "done", {"name": "dev_check", "args": {}}, "nothing"]
+    second = argv(source, tmp_path / "two", sandbox="cloud-run")
+    assert run_local.main(second, complete=FakeModel(changes_nothing)) == 1
+
+
+def test_a_cloud_sandbox_that_runs_nothing_stops_before_the_run_exists(tmp_path, cloud, capsys):
+    cloud.mode(command="nothing")
+    model, work = FakeModel([]), tmp_path / "work"
+    given = argv(pack(tmp_path / "pack"), work, sandbox="cloud-run")
+    assert run_local.main(given, complete=model) == 2
+    assert "cloud-run" in capsys.readouterr().err and not model.calls and not (work / "run.json").exists()
+    assert not list(cloud.share.iterdir()) or [p.name for p in cloud.share.iterdir()] == ["lanes"]
