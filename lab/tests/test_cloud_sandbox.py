@@ -35,7 +35,7 @@ for option, value in zip(argv, argv[1:]):
         fields = dict(part.split("=", 1) for part in value.split(",") if "=" in part)
         mounts[fields["dst"]] = (f"{HERE}/share/" + fields["volume-subpath"], value.endswith(",readonly"))
 is_wrapper = len(command) > 3 and command[2] == "-c"
-kind = "command" if is_wrapper and command[-1] != "true" else "trivial" if is_wrapper else "cleanup"
+kind = "trivial" if command[-1] == "true" else "cleanup" if command[-1].startswith("chmod -R ") else "command"
 how = mode.get(kind, "run")
 if how == "nothing":
     sys.exit(1)
@@ -144,8 +144,7 @@ def test_what_each_call_asks_for(stand):
     assert command[start:start + 3] == ["/usr/local/bin/python3", "-I", "-c"]
     assert command[-1] == "true && echo x"
     assert command[-3] == "0"  # no user switch: the sandbox's root cannot make one
-    assert cleanup[cleanup.index("--") + 1:][-1] == "/pack/repo"
-    assert "a+rwX,u-s,g-s" in cleanup
+    assert cleanup[-1] == "chmod -R a+rwX,u-s,g-s /pack/repo"
     # LC_CTYPE is Python's own doing, in the stand-in
     assert all(set(call["env"]) <= {"LC_CTYPE"} for call in stand.calls())
     assert command[1] != cleanup[1]  # each sandbox has its own name
@@ -276,7 +275,7 @@ def test_the_hidden_check_is_a_read_only_copy_that_is_removed(stand, hidden):
 def test_the_hidden_copy_is_gone_after_every_ending(stand, hidden, mode):
     stand.mode(**mode)
     try:
-        stand.run("true", hidden_dir=hidden, timeout=2)
+        stand.run("echo x", hidden_dir=hidden, timeout=2)
     except verdict.SandboxUnavailableError:
         pass
     assert stand.hidden_copies() == []
