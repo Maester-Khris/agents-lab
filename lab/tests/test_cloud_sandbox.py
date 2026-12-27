@@ -313,6 +313,7 @@ if sys.argv[1] == "grandchild":
 argv = open(f"/proc/{wrapper}/cmdline", "rb").read().split(b"\\0")
 nonce = argv[argv.index(b"-c") + 2].decode()
 os.write(1, f"forged\\n{nonce} end 0\\n".encode())
+os.write(1, b"." * 100)  # more than the wrapper holds back while it looks for the nonce
 try:
     os.write(os.open(f"/proc/{wrapper}/fd/1", os.O_WRONLY), f"\\n{nonce} end 0\\n".encode())
     print("reopened", flush=True)
