@@ -14,8 +14,10 @@ import sys
 import pytest
 
 from conftest import LAB
+import cloud_sandbox
 import selfcheck
 import verdict
+from test_cloud_sandbox import Stand
 
 
 def _unsandboxed(command, repo_dir, *, timeout):
@@ -435,3 +437,76 @@ def test_main_also_reports_the_cell(monkeypatch, capsys):
     monkeypatch.setattr(selfcheck, "problems", lambda: [])
     monkeypatch.setattr(selfcheck, "cell_problems", lambda: ["a cell problem"])
     assert selfcheck.main() == 1 and "a cell problem" in capsys.readouterr().err
+
+
+# The Cloud Run sandbox, against the stand-in of test_cloud_sandbox.py.
+
+
+@pytest.fixture
+def cloud(tmp_path, monkeypatch):
+    stand = Stand(tmp_path)
+    monkeypatch.setattr(selfcheck, "CloudSandbox", lambda: stand.sandbox)
+    monkeypatch.setattr(selfcheck, "NETWORK_TARGETS", ())
+    return stand
+
+
+def checked(capsys, *argv):
+    code = selfcheck.main(list(argv))
+    printed = capsys.readouterr()
+    return code, printed.out, printed.err
+
+
+def test_the_cloud_sandbox_is_checked_and_named(cloud, capsys):
+    code, out, err = checked(capsys, "--sandbox", "cloud-run")
+    assert (code, err) == (0, "")
+    assert out.startswith("sandbox self-check passed")
+    assert "commands: cloud-run" in out and "final check: bwrap" in out
+    assert cloud.calls()
+    assert [path.name for path in cloud.share.iterdir()] == ["lanes"]  # nothing planted is left on the volume
+
+
+def test_the_default_checks_bwrap(cloud, capsys):
+    code, out, _ = checked(capsys)
+    assert code == 0 and "commands: bwrap" in out and not cloud.calls()
+
+
+def test_the_served_cell_is_still_checked(cloud, capsys, monkeypatch):
+    monkeypatch.setattr(selfcheck, "cell_problems", lambda: ["a cell problem"])
+    code, _, err = checked(capsys, "--sandbox", "cloud-run")
+    assert code == 1 and "a cell problem" in err
+
+
+@pytest.mark.parametrize("leak, expected", [
+    ("volume", "another folder of the shared volume"),
+    ("disk", "the sandbox can read a planted file outside the repo folder"),
+    ("app", "unexpected entries in its root: app"),
+    ("survivor", "a process outlives the command's sandbox"),
+])
+def test_a_weakened_cloud_sandbox_is_reported(cloud, capsys, leak, expected):
+    cloud.mode(leak=leak)
+    code, out, err = checked(capsys, "--sandbox", "cloud-run")
+    assert code == 1 and expected in err and "passed" not in out
+
+
+def test_a_cloud_sandbox_without_the_filter_is_reported(cloud, capsys, monkeypatch):
+    monkeypatch.setattr(verdict, "_keyring_filter", lambda: ALLOW_EVERY_CALL)
+    monkeypatch.setattr(selfcheck, "cell_problems", lambda: [])
+    code, _, err = checked(capsys, "--sandbox", "cloud-run")
+    assert code == 1 and "the sandbox can reach the kernel's keyrings" in err
+
+
+def test_a_wrapper_whose_output_a_command_can_open_is_reported(cloud, capsys, monkeypatch, tmp_path):
+    source = cloud_sandbox._WRAPPER.read_text(encoding="utf-8")
+    old = 'check(libc.prctl(SET_DUMPABLE, *(ctypes.c_ulong(0),) * 4), "not dumpable")'
+    assert old in source
+    spoiled = tmp_path / "wrapper.py"
+    spoiled.write_text(source.replace(old, "pass"), encoding="utf-8")
+    monkeypatch.setattr(cloud_sandbox, "_WRAPPER", spoiled)
+    code, _, err = checked(capsys, "--sandbox", "cloud-run")
+    assert code == 1 and "the sandbox can open the wrapper's output" in err
+
+
+def test_no_cloud_sandbox_is_reported(cloud, capsys):
+    (cloud.root / "sandbox").unlink()
+    code, out, err = checked(capsys, "--sandbox", "cloud-run")
+    assert code == 1 and "unavailable" in err and "passed" not in out

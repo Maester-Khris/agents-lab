@@ -59,6 +59,18 @@ box = ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-net", "--die-with-
        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/pack"]
 for dst, (source, read_only) in mounts.items():
     box += ["--ro-bind" if read_only else "--bind", source, dst]
+leak = mode.get("leak")  # a weakened platform, for the self-check's tests
+if leak == "volume":
+    box += ["--bind", f"{HERE}/share", "/pack/repo"]
+if leak == "disk":
+    box += ["--ro-bind", "/var", "/var"]
+if leak == "app":
+    box += ["--dir", "/app"]
+if leak == "survivor":  # nothing ends what the wrapper leaves behind
+    box.remove("--unshare-pid")
+    box.remove("--die-with-parent")
+    i = box.index("--proc")
+    box[i:i + 2] = ["--ro-bind", "/proc", "/proc"]
 box += ["--chdir", argv[[a.startswith("--workdir=") for a in argv].index(True)].split("=", 1)[1], "--"]
 if is_wrapper:
     command = ["/usr/bin/python3"] + command[1:]
