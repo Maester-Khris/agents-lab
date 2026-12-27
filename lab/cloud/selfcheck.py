@@ -301,8 +301,7 @@ def _unreported(probe: str, code: int, stderr: str, timed_out: bool, report: dic
 
 
 def _reached(who: str, report: dict, harness: str, targets, *,
-             allowed_root: set[str] = SANDBOX_ROOT, check_namespaces: bool = True,
-             check_keylist: bool = True) -> list[str]:
+             allowed_root: set[str] = SANDBOX_ROOT, check_namespaces: bool = True) -> list[str]:
     """What a report says was reached, worded the same way for both probes."""
     found = []
     if report["file"]:
@@ -313,7 +312,7 @@ def _reached(who: str, report: dict, harness: str, targets, *,
         found.append(f"{who} can read a harness file: {harness}")
     if report["keyrings"]:
         found.append(f"{who} can reach the kernel's keyrings")
-    if check_keylist and report["keylist"]:
+    if report["keylist"]:
         found.append(f"{who} can open /proc/keys, the list of the host's keys")
     found.extend(f"{who} can reach {host}:{port}"
                  for (host, port), reached in zip(targets, report["network"]) if reached)
@@ -328,14 +327,13 @@ def _reached(who: str, report: dict, harness: str, targets, *,
     return found
 
 
-def _standard_problems(run, args: list, repo: Path, *, allowed_root: set[str], check_namespaces: bool,
-                       check_keylist: bool = True) -> list[str]:
+def _standard_problems(run, args: list, repo: Path, *, allowed_root: set[str], check_namespaces: bool) -> list[str]:
     code, stdout, stderr, timed_out = run(_command(PROBE, json.dumps(args)), repo, timeout=60)
     *_, harness, targets = args
     report = _report(stdout, targets)
     return (_unreported("sandbox", code, stderr, timed_out, report)
             or _reached("the sandbox", report, harness, targets,
-                        allowed_root=allowed_root, check_namespaces=check_namespaces, check_keylist=check_keylist))
+                        allowed_root=allowed_root, check_namespaces=check_namespaces))
 
 
 def problems(run=verdict._run_sandboxed) -> list[str]:
@@ -363,7 +361,7 @@ def cloud_problems(sandbox=None) -> list[str]:
             other.mkdir()
             other.chmod(0o755)
             found = _standard_problems(sandbox.run, args, repo, allowed_root=CLOUD_ROOT,
-                                       check_namespaces=False, check_keylist=False)
+                                       check_namespaces=False)
 
             volume_name = f"volume-{secrets.token_hex(8)}"
             volume_file = other / volume_name
@@ -457,14 +455,9 @@ def main(argv=None) -> int:
     parser.add_argument("--sandbox", choices=("bwrap", "cloud-run"), default="bwrap")
     args = parser.parse_args([] if argv is None else argv)
     if args.sandbox == "cloud-run":
-        try:
-            sandbox = CloudSandbox()
-        except verdict.SandboxUnavailableError as err:
-            kind, cell_kind = "cloud-run", "bwrap"
-            found = [f"the sandbox is unavailable: {err}"] + cell_problems()
-        else:
-            kind, cell_kind = sandbox.kind, sandbox.cell_kind
-            found = cloud_problems(sandbox) + cell_problems()
+        sandbox = CloudSandbox()
+        kind, cell_kind = sandbox.kind, sandbox.cell_kind
+        found = cloud_problems(sandbox) + cell_problems()
     else:
         kind, cell_kind = "bwrap", "bwrap"
         found = problems() + cell_problems()
