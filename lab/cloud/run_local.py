@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -30,6 +31,7 @@ from typing import NamedTuple
 from contract import Model  # first: it puts the host and wrapper folders on the path
 import brief
 import taskpack
+import verdict
 from cloud_sandbox import CloudSandbox
 from director_adk import Director
 from director_start import DirectorConfig
@@ -80,7 +82,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="only a run in firestore can be resumed after a kill")
     parser.add_argument("--run-id", help="required with --store firestore, and new each time")
     parser.add_argument("--sandbox", choices=("bwrap", "cloud-run"), default="bwrap",
-                        help="where commands run")
+                        help="where commands and checks run; the final check of a served pack stays in bwrap")
     return parser
 
 
@@ -136,6 +138,28 @@ def _director(store, config: DirectorConfig, out: Path, sandbox=None) -> Directo
                                                                    store, run_id, sandbox=sandbox, **kw))
 
 
+def _cloud_sandbox() -> CloudSandbox:
+    """The Cloud Run sandbox, once it has shown that it runs a command on the shared volume: before any money is spent."""
+    sandbox = CloudSandbox()
+    missing = f"--sandbox cloud-run needs {sandbox.cli} and {sandbox.scratch}"
+    if not Path(sandbox.cli).is_file() or not Path(sandbox.scratch).is_dir():
+        raise ValueError(missing)
+    probe = None
+    try:
+        probe = Path(tempfile.mkdtemp(prefix="probe-", dir=sandbox.scratch))
+        word = uuid.uuid4().hex
+        (probe / "word").write_text(word)
+        code, out, err, _ = sandbox.run("cat word", probe, timeout=60)
+        if (code, out) != (0, word):
+            raise ValueError(f"{missing}: its probe failed: {err.strip() or f'exit {code}'}")
+    except (OSError, verdict.SandboxUnavailableError) as err:
+        raise ValueError(f"{missing}: {err}") from err
+    finally:
+        if probe is not None:
+            verdict._remove_tree(probe)
+    return sandbox
+
+
 def _start(argv: list[str], complete) -> Held:
     args = _parser().parse_args(argv)
     work = args.work_dir.resolve()
@@ -143,13 +167,12 @@ def _start(argv: list[str], complete) -> Held:
     kept = args.store == "firestore"
     if kept and not args.run_id:
         raise ValueError("--store firestore needs --run-id: its runs outlive the process")
-    sandbox = CloudSandbox() if args.sandbox == "cloud-run" else None
-    if sandbox is not None and (not Path(sandbox.cli).is_file() or not Path(sandbox.scratch).is_dir()):
-        raise ValueError(f"--sandbox cloud-run needs {sandbox.cli} and {sandbox.scratch}")
+    sandbox = _cloud_sandbox() if args.sandbox == "cloud-run" else None
     run_id, owner = args.run_id or "local", uuid.uuid4().hex
     store = FirestoreStore() if kept else MemoryStore()
     model, director_model = _models(args)
-    work_root = (Path(sandbox.scratch) / "lanes") if sandbox is not None else (work / "lanes")
+    # The volume outlives a run's work folder, and a memory run is always "local": each process gets lanes of its own.
+    work_root = work / "lanes" if sandbox is None else Path(sandbox.scratch) / "lanes" / owner
     config = DirectorConfig(round(args.max_usd * 1e6), args.max_model_calls, model, director_model,
                             args.token_ceiling, out / "brief", work_root, complete=complete,
                             director_briefs=args.director_briefs)
@@ -251,7 +274,7 @@ def _write_log(held: Held) -> dict:
 
 
 def _stopped(why: str, work: Path | str) -> int:
-    print(f"stopped without a verdict: {why}. To go on with a Firestore run: run_local.py resume {work}",
+    print(f"stopped without a verdict: {why}. To go on with a Firestore run (not one in --sandbox cloud-run): run_local.py resume {work}",
           file=sys.stderr)
     return 3
 
