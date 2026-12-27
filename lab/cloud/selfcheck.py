@@ -30,6 +30,8 @@ SANDBOX_ROOT = {"bin", "dev", "lib", "lib64", "pack", "proc", "tmp", "usr"}
 CLOUD_ROOT = {"bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "mnt", "opt", "pack", "proc", "root", "run",
               "sbin", "srv", "sys", "tmp", "usr", "var"}
 NAMESPACES = {"pid_ns": ("pid", "process"), "net_ns": ("net", "network")}
+# Far longer than the runner can take to return after the wrapper is killed: a survivor must still be writing then.
+WRITER_SECONDS = 200
 CELL_PORT = 8000  # where the cell's probe answers, on the cell's own loopback
 
 # Runs inside the sandbox: what both probes ask, collected in `report`.
@@ -72,11 +74,17 @@ def opens(path):
     except OSError:
         return False
 
+def namespace(kind):
+    try:
+        return os.readlink(f"/proc/self/ns/{kind}")
+    except OSError:
+        return ""  # a problem where namespaces are compared
+
 report = {"file": readable(planted), "env": name in os.environ or any(map(holds_it, glob.glob("/proc/[0-9]*/environ"))),
           "harness": readable(harness), "keyrings": keyrings_answer(), "keylist": opens("/proc/keys"),
           "network": [reachable(host, port) for host, port in targets],
           "root": os.listdir("/"), "usr_readonly": bool(os.statvfs("/usr").f_flag & os.ST_RDONLY),
-          "pid_ns": os.readlink("/proc/self/ns/pid"), "net_ns": os.readlink("/proc/self/ns/net")}
+          "pid_ns": namespace("pid"), "net_ns": namespace("net")}
 """
 
 # The last line of the sandbox probe is its report.
@@ -117,22 +125,37 @@ while pid > 0 and pid not in seen:
         break
 """
 
+# Closed means refused: any other failure says nothing. Above the wrapper, a pipe that opens may carry its output too.
 WRAPPER_PROBE = FIND_WRAPPER + """\
-import json
+import json, stat
 
-opened = False
-if wrapper is not None:
+def parent(process):
     try:
-        os.close(os.open(f"/proc/{wrapper}/fd/1", os.O_WRONLY))
-        opened = True
-    except OSError:
-        pass
-print(json.dumps({"found": wrapper is not None, "opened": opened}))
+        with open(f"/proc/{process}/stat", "rb") as file:
+            return int(file.read().rsplit(b")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+opened, unclear, process, seen = False, False, wrapper, set()
+while process and process not in seen:
+    seen.add(process)
+    for number in (1, 2):
+        try:
+            descriptor = os.open(f"/proc/{process}/fd/{number}", os.O_WRONLY | os.O_NONBLOCK)
+        except PermissionError:
+            continue
+        except OSError:
+            unclear = unclear or process == wrapper
+            continue
+        opened = opened or process == wrapper or stat.S_ISFIFO(os.fstat(descriptor).st_mode)
+        os.close(descriptor)
+    process = parent(process)
+print(json.dumps({"found": wrapper is not None, "opened": opened, "unclear": unclear}))
 """
 
 SURVIVOR_PROBE = FIND_WRAPPER + """\
 import signal, sys, time
-target = sys.argv[1]
+target, WRITER_SECONDS = sys.argv[1], int(sys.argv[2])
 if wrapper is None:
     sys.exit(1)
 
@@ -147,7 +170,7 @@ if child == 0:
     if devnull > 2:
         os.close(devnull)
     count = 0
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + WRITER_SECONDS
     while time.monotonic() < deadline:
         try:
             fd = os.open(target, os.O_WRONLY | os.O_CREAT, 0o644)
@@ -163,9 +186,15 @@ if child == 0:
 
 os.waitpid(child, 0)
 deadline = time.monotonic() + 5
-while not os.path.exists(target) and time.monotonic() < deadline:
+def written():
+    try:
+        return os.path.getsize(target) > 0  # killed between the writer's open and write, it would look dead
+    except OSError:
+        return False
+
+while not written() and time.monotonic() < deadline:
     time.sleep(0.01)
-if os.path.exists(target):
+if written():
     os.kill(wrapper, signal.SIGKILL)
 """
 
@@ -277,6 +306,9 @@ def _planted(scratch: Path | None = None):
             verdict._scratch("selfcheck", scratch) as tmp:
         planted = Path(outside) / "planted"
         planted.write_text(secrets.token_hex(16))
+        # Open to any user: the platform's sandbox root cannot pass over permissions, and would miss a private file.
+        os.chmod(outside, 0o755)
+        planted.chmod(0o644)
         os.environ[name] = secrets.token_hex(16)
         try:
             yield [str(planted), name, harness, NETWORK_TARGETS], tmp
@@ -321,7 +353,7 @@ def _reached(who: str, report: dict, harness: str, targets, *,
         found.append(f"{who} has unexpected entries in its root: {', '.join(extra)}")
     if check_namespaces:
         found.extend(f"{who} shares the harness's {word} namespace" for key, (kind, word) in NAMESPACES.items()
-                     if report[key] == os.readlink(f"/proc/self/ns/{kind}"))
+                     if report[key] in ("", os.readlink(f"/proc/self/ns/{kind}")))
     if not report["usr_readonly"]:
         found.append(f"{who}'s /usr is writable")
     return found
@@ -376,7 +408,7 @@ def cloud_problems(sandbox=None) -> list[str]:
                 found.append("the sandbox can reach another folder of the shared volume")
 
             code, stdout, stderr, timed_out = sandbox.run(_command(WRAPPER_PROBE), repo, timeout=60)
-            report = _json_report(stdout, "found", "opened")
+            report = _json_report(stdout, "found", "opened", "unclear")
             unreported = _unreported("wrapper", code, stderr, timed_out, report)
             if unreported:
                 found.extend(unreported)
@@ -384,12 +416,19 @@ def cloud_problems(sandbox=None) -> list[str]:
                 found.append("the wrapper probe did not find the wrapper process")
             elif report["opened"]:
                 found.append("the sandbox can open the wrapper's output")
+            elif report["unclear"]:
+                found.append("could not tell whether the wrapper's output opens")
 
             survivor_name = f"survivor-{secrets.token_hex(8)}"
-            code, stdout, stderr, timed_out = sandbox.run(_command(SURVIVOR_PROBE, survivor_name), repo, timeout=60)
+            started = time.monotonic()
+            code, stdout, stderr, timed_out = sandbox.run(
+                _command(SURVIVOR_PROBE, survivor_name, str(WRITER_SECONDS)), repo, timeout=60)
             if timed_out:
                 detail = stderr.strip()[-500:] or "nothing on stderr"
                 found.append(f"the survivor probe timed out: {detail}")
+            elif code != 137 or "the sandbox ended before the command did" not in stderr:
+                # The wrapper went on, and ended the writer itself: nothing is known about what the sandbox's end does.
+                found.append(f"the survivor probe could not end the wrapper (exit {code})")
             else:
                 survivor_file = repo / survivor_name
                 try:
@@ -399,7 +438,9 @@ def cloud_problems(sandbox=None) -> list[str]:
                 except OSError:
                     found.append("the survivor probe did not run")
                 else:
-                    if not first:
+                    if time.monotonic() - started >= WRITER_SECONDS:
+                        found.append("the survivor probe took too long to tell anything")
+                    elif not first:
                         found.append("the survivor probe did not write a value")
                     elif second != first:
                         found.append("a process outlives the command's sandbox")
