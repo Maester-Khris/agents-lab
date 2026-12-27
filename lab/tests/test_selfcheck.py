@@ -511,3 +511,33 @@ def test_no_cloud_sandbox_is_reported(cloud, capsys):
     (cloud.root / "sandbox").unlink()
     code, out, err = checked(capsys, "--sandbox", "cloud-run")
     assert code == 1 and "unavailable" in err and "passed" not in out
+
+
+def test_the_planted_file_is_readable_by_any_user_who_can_see_it():
+    """The platform's sandbox root cannot pass over permissions: a private file would never be read, however exposed."""
+    modes = []
+
+    def record(command, repo_dir, *, timeout):
+        planted = Path(re.search(r"/var/tmp/selfcheck-\w+/planted", command).group())
+        modes.extend([planted.parent.stat().st_mode & 0o777, planted.stat().st_mode & 0o777])
+        return 1, "", "", False
+
+    selfcheck.problems(run=record)
+    assert modes == [0o755, 0o644]
+
+
+def test_a_survivor_probe_that_could_not_end_the_wrapper_says_nothing(cloud, capsys, monkeypatch):
+    assert "os.kill(wrapper, signal.SIGKILL)" in selfcheck.SURVIVOR_PROBE
+    monkeypatch.setattr(selfcheck, "SURVIVOR_PROBE",
+                        selfcheck.SURVIVOR_PROBE.replace("os.kill(wrapper, signal.SIGKILL)", "pass"))
+    cloud.mode(leak="survivor")
+    code, _, err = checked(capsys, "--sandbox", "cloud-run")
+    assert code == 1 and "the survivor probe could not end the wrapper" in err
+
+
+def test_a_wrapper_probe_that_fails_any_other_way_is_a_problem(cloud, capsys, monkeypatch):
+    assert '/fd/{number}"' in selfcheck.WRAPPER_PROBE
+    monkeypatch.setattr(selfcheck, "WRAPPER_PROBE",
+                        selfcheck.WRAPPER_PROBE.replace('/fd/{number}"', '/none/{number}"'))
+    code, _, err = checked(capsys, "--sandbox", "cloud-run")
+    assert code == 1 and "could not tell whether the wrapper's output opens" in err
