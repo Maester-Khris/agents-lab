@@ -199,6 +199,10 @@ run "without_a_sandbox_image_the_job_is_as_it_was" {
     )
     error_message = "no launcher, template or volume, and the default sandbox"
   }
+  assert {
+    condition     = google_cloud_run_v2_job.run[0].launch_stage == "GA"
+    error_message = "emptying sandbox_image must take the job out of the pre-release stage again"
+  }
 }
 
 run "a_sandbox_image_turns_the_second_sandbox_on" {
@@ -267,6 +271,14 @@ run "a_quote_in_the_sandbox_image_is_refused" {
   command = plan
   variables {
     sandbox_image = "x'"
+  }
+  expect_failures = [var.sandbox_image]
+}
+
+run "another_build_of_the_jobs_image_is_not_a_sandbox_image" {
+  command = plan
+  variables {
+    sandbox_image = "us-central1-docker.pkg.dev/test-project/lab/run@sha256:9999"
   }
   expect_failures = [var.sandbox_image]
 }
