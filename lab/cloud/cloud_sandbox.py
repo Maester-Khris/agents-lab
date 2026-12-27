@@ -179,41 +179,45 @@ class CloudSandbox:
             # The sandbox's root cannot pass over file permissions, so open mounted trees first.
             for folder in (repo_resolved, hidden_copy):
                 if folder is not None:
-                    subprocess.run(
+                    opened = subprocess.run(
                         ["chmod", "-R", "a+rwX", "--", str(folder)],
                         stdin=subprocess.DEVNULL,
                         capture_output=True,
                     )
+                    # The lane may hold files of the sandbox's root. A check that cannot be read would fail the patch.
+                    if folder == hidden_copy and opened.returncode != 0:
+                        raise verdict.SandboxUnavailableError("cannot open up the hidden folder's copy")
 
             nonce, timed_out, body, stderr, started, end_code = self._invoke(
                 command, rel, timeout, filter_hex, wrapper_source, hidden_rel=hidden_rel
             )
             control_timeout = max(timeout, _CONTROL_TIMEOUT)
 
-            if timed_out:
-                result = (-1, body, stderr, True)
-            elif end_code is not None:
-                result = (end_code, body, stderr, False)
-            elif re.search(rf"(?m)^{re.escape(nonce)} refused (.+)$", stderr):
-                raise verdict.SandboxUnavailableError(stderr.strip())
-            elif not started:
-                raise verdict.SandboxUnavailableError(stderr.strip() or "the sandbox did not run the command")
-            else:
+            try:
+                if timed_out and not started:  # it hung before the command: not the command's time
+                    raise verdict.SandboxUnavailableError(stderr.strip() or "the sandbox did not start in time")
+                if timed_out:
+                    return -1, body, stderr, True
+                if end_code is not None:
+                    return end_code, body, stderr, False
+                if re.search(rf"(?m)^{re.escape(nonce)} refused (.+)$", stderr):
+                    raise verdict.SandboxUnavailableError(stderr.strip())
+                if not started:
+                    raise verdict.SandboxUnavailableError(stderr.strip() or "the sandbox did not run the command")
                 # Confirm with a trivial sandbox whether the platform still works (exit 137) or broke.
                 _, t_to, _, t_err, _, t_end = self._invoke("true", rel, control_timeout, filter_hex, wrapper_source)
-                if t_to or t_end is None:
+                if t_to or t_end != 0:
                     raise verdict.SandboxUnavailableError(t_err.strip() or "the sandbox ended and a probe failed")
                 note = "the sandbox ended before the command did"
                 err = note if not stderr else (stderr + note if stderr.endswith("\n") else f"{stderr}\n{note}")
-                result = (137, body, err, False)
-
-            # Re-open anything the command wrote inside /pack/repo so the harness can read and delete it.
-            _, c_to, _, c_err, _, c_end = self._invoke(
-                "chmod -R a+rwX,u-s,g-s /pack/repo", rel, control_timeout, filter_hex, wrapper_source
-            )
-            if c_to or c_end is None:
-                raise verdict.SandboxUnavailableError(c_err.strip() or "clean-up sandbox did not run to its end")
-            return result
+                return 137, body, err, False
+            finally:
+                # Re-open anything the command wrote inside /pack/repo so the harness can read and delete it.
+                _, c_to, _, c_err, _, c_end = self._invoke(
+                    "chmod -R a+rwX,u-s,g-s,o-t /pack/repo", rel, control_timeout, filter_hex, wrapper_source
+                )
+                if c_to or c_end is None:
+                    raise verdict.SandboxUnavailableError(c_err.strip() or "clean-up sandbox did not run to its end")
         finally:
             if hidden_copy is not None:
                 verdict._remove_tree(hidden_copy)

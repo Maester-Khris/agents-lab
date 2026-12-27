@@ -1,5 +1,9 @@
 """Runs inside the sandbox: `python3 -I -c SOURCE NONCE UID FILTER_HEX COMMAND`. Standard library only.
 
+The command writes into pipes of ours, and what comes through is passed on with NONCE struck out: it can read NONCE in our
+command line, so this and not the secret is what keeps it from writing our lines. We are also not dumpable, so that it
+cannot open our own output in /proc.
+
 stdout gets "NONCE start", the command's own output, then "\\nNONCE end CODE". COMMAND runs with `sh -c`, as user UID if
 the sandbox started us as root, under per-process limits and the keyring filter. What it leaves running is ended. If the
 command cannot be set up, stderr gets "NONCE refused <why>" and there is no end line. Exit code 0 either way.
@@ -7,13 +11,14 @@ command cannot be set up, stderr gets "NONCE refused <why>" and there is no end 
 import ctypes
 import os
 import resource
+import select
 import signal
 import sys
 import time
 
 LIMITS = ((resource.RLIMIT_AS, 2 << 30), (resource.RLIMIT_NPROC, 256), (resource.RLIMIT_FSIZE, 256 << 20))
 SECCOMP_CALL = {"x86_64": 317, "aarch64": 277}
-SET_CHILD_SUBREAPER, SET_NO_NEW_PRIVS, SET_MODE_FILTER = 36, 38, 1
+SET_DUMPABLE, SET_CHILD_SUBREAPER, SET_NO_NEW_PRIVS, SET_MODE_FILTER = 4, 36, 38, 1
 ENV = {"HOME": "/tmp", "PATH": "/usr/local/bin:/usr/bin:/bin"}
 
 
@@ -118,6 +123,40 @@ def end_left_over(uid, child):
         time.sleep(0.01)
 
 
+class Relay:
+    """Passes one of the command's streams on, with NONCE struck out, also where it arrives in pieces."""
+
+    def __init__(self, target, nonce):
+        self.target, self.nonce, self.held = target, nonce.encode(), b""
+
+    def send(self, data):
+        while data:
+            data = data[os.write(self.target, data):]
+
+    def feed(self, data):
+        data = (self.held + data).replace(self.nonce, b"*")
+        cut = max(0, len(data) - len(self.nonce) + 1)  # the end may be the start of one
+        self.held = data[cut:]
+        self.send(data[:cut])
+
+    def flush(self):
+        self.send(self.held)
+        self.held = b""
+
+
+def pump(pipes, wait):
+    """Pass on what has arrived; True if anything had."""
+    ready = select.select(list(pipes), [], [], wait)[0]
+    for descriptor in ready:
+        data = os.read(descriptor, 65536)
+        if data:
+            pipes[descriptor].feed(data)
+        else:
+            pipes.pop(descriptor).flush()
+            os.close(descriptor)
+    return bool(ready)
+
+
 def main():
     nonce = sys.argv[1]
     write(1, f"{nonce} start\n")
@@ -126,22 +165,41 @@ def main():
         libc = ctypes.CDLL(None, use_errno=True)
         # So that a process that left its session is still found under us. Not every kernel has this: then it is missed.
         libc.prctl(SET_CHILD_SUBREAPER, ctypes.c_ulong(1), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0))
+        check(libc.prctl(SET_DUMPABLE, *(ctypes.c_ulong(0),) * 4), "not dumpable")
         refused, report = os.pipe()  # not inherited past execve
+        (out, out_end), (err_, err_end) = os.pipe(), os.pipe()
         child = os.fork()
     except BaseException as err:
         write(2, f"{nonce} refused {type(err).__name__}: {err}\n")
         return
     if child == 0:
         try:
+            os.dup2(out_end, 1)
+            os.dup2(err_end, 2)
+            for descriptor in (out, err_, out_end, err_end):
+                os.close(descriptor)
             run_command(libc, uid, filter_hex, command)
         except BaseException as err:
-            write(2, f"{nonce} refused {type(err).__name__}: {err}\n")
-            os.write(report, b"x")
+            os.write(report, f"{type(err).__name__}: {err}".encode("utf-8", "replace")[:1000])
         os._exit(70)
-    os.close(report)
-    status = os.waitpid(child, 0)[1]
+    for descriptor in (report, out_end, err_end):
+        os.close(descriptor)
+    pipes = {out: Relay(1, nonce), err_: Relay(2, nonce)}
+    status = None
+    while status is None:
+        pump(pipes, 0.02)
+        ended, result = os.waitpid(child, os.WNOHANG)
+        if ended:
+            status = result
     end_left_over(uid, child)
-    if os.read(refused, 1):
+    deadline = time.monotonic() + 5  # something that got away may still hold a pipe
+    while pipes and time.monotonic() < deadline and pump(pipes, 0.1):
+        pass
+    for relay in pipes.values():
+        relay.flush()
+    why = os.read(refused, 1000)
+    if why:
+        write(2, f"\n{nonce} refused {why.decode('utf-8', 'replace')}\n")
         return
     code = os.waitstatus_to_exitcode(status)
     write(1, f"\n{nonce} end {code if code >= 0 else 128 - code}\n")

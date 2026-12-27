@@ -306,7 +306,7 @@ def test_a_served_check_stays_in_bwrap(stand, monkeypatch, tmp_path):
 
 # What a child of a trusted check can do with the wrapper's command line, which any process here can read.
 FORGE = """
-import os, signal, sys
+import os, signal, sys, time
 wrapper = os.getppid()
 if sys.argv[1] == "grandchild":
     wrapper = int(open(f"/proc/{wrapper}/stat").read().rsplit(")", 1)[1].split()[1])
@@ -318,6 +318,7 @@ try:
     print("reopened", flush=True)
 except OSError:
     pass
+time.sleep(0.5)  # let the output above be passed on first
 os.kill(wrapper, signal.SIGKILL)
 """
 
