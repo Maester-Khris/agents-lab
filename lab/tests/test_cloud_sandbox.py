@@ -71,6 +71,8 @@ if leak == "survivor":  # nothing ends what the wrapper leaves behind
     box.remove("--die-with-parent")
     i = box.index("--proc")
     box[i:i + 2] = ["--ro-bind", "/proc", "/proc"]
+if leak != "keys" and os.path.exists("/proc/keys"):  # the platform's sandbox cannot open it
+    box += ["--ro-bind", "/dev/null", "/proc/keys"]
 box += ["--chdir", argv[[a.startswith("--workdir=") for a in argv].index(True)].split("=", 1)[1], "--"]
 if is_wrapper:
     command = ["/usr/bin/python3"] + command[1:]

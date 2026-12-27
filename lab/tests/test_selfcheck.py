@@ -481,6 +481,7 @@ def test_the_served_cell_is_still_checked(cloud, capsys, monkeypatch):
     ("disk", "the sandbox can read a planted file outside the repo folder"),
     ("app", "unexpected entries in its root: app"),
     ("survivor", "a process outlives the command's sandbox"),
+    ("keys", "the sandbox can open /proc/keys"),
 ])
 def test_a_weakened_cloud_sandbox_is_reported(cloud, capsys, leak, expected):
     cloud.mode(leak=leak)
