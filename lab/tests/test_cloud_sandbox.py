@@ -59,10 +59,32 @@ box = ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-net", "--die-with-
        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/pack"]
 for dst, (source, read_only) in mounts.items():
     box += ["--ro-bind" if read_only else "--bind", source, dst]
+leak = mode.get("leak")  # a weakened platform, for the self-check's tests
+if leak == "volume":
+    box += ["--bind", f"{HERE}/share", "/pack/repo"]
+if leak == "disk":
+    box += ["--ro-bind", "/var", "/var"]
+if leak == "app":
+    box += ["--dir", "/app"]
+if leak == "survivor":  # nothing ends what the wrapper leaves behind
+    box.remove("--unshare-pid")
+    box.remove("--die-with-parent")
+    i = box.index("--proc")
+    box[i:i + 2] = ["--ro-bind", "/proc", "/proc"]
+if leak != "keys" and os.path.exists("/proc/keys"):  # the platform's sandbox cannot open it
+    box += ["--ro-bind", "/dev/null", "/proc/keys"]
 box += ["--chdir", argv[[a.startswith("--workdir=") for a in argv].index(True)].split("=", 1)[1], "--"]
 if is_wrapper:
     command = ["/usr/bin/python3"] + command[1:]
-sys.exit(1 if subprocess.run(box + command).returncode else 0)
+if leak == "ancestor":  # a process above the wrapper holds its output, open to the command
+    done = subprocess.run(box + command)
+else:  # bwrap's own first process keeps only 0-2: the output goes past it in 3 and 4
+    os.dup2(1, 3)
+    os.dup2(2, 4)
+    aside = ["/bin/sh", "-c", 'exec "$@" >&3 2>&4 3>&- 4>&-', "sh"]
+    done = subprocess.run(box + aside + command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          pass_fds=(3, 4))
+sys.exit(1 if done.returncode else 0)
 '''
 
 
