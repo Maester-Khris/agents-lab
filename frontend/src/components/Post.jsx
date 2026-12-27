@@ -20,11 +20,11 @@ const KINDS = {
 export function Receipt({ kind, file, children }) {
   const [word, icon] = KINDS[kind];
   return (
-    <aside className={`receipt receipt-${kind}`} aria-label="Source">
+    <div className={`receipt receipt-${kind}`} role="note" aria-label="Source">
       <p className="receipt-kind">{icon ? <Icon kind={icon} /> : null}{word}</p>
       {children ? <p>{children}</p> : null}
       {file ? <a href={source(file)}><code>{file.split('/').at(-1)}</code></a> : null}
-    </aside>
+    </div>
   );
 }
 
