@@ -1,7 +1,7 @@
 # Agent Lab site
 
 A static site that shows one recorded run: a landing page, the run, the verdict, a task pack, a list of runs and the
-design decisions, plus how a run works and the threat model. It has no server and no sign-in. Every number about a
+design decisions, plus how a run works, the threat model and an engineering blog. It has no server and no sign-in. Every number about a
 recorded run comes from `src/data/*.json`. The two Cloud Run results on `/how-it-works/` are typed in from
 `docs/decisions.md`.
 
@@ -17,6 +17,18 @@ recorded run comes from `src/data/*.json`. The two Cloud Run results on `/how-it
   the page.
 - Colours, type and the four grounds (`on-glass`, `on-paper`, `on-petrol`, `on-deep`) are in `src/styles/base.css`.
   Orange is an accent, never a ground. Fonts are bundled from npm, so no page calls another host.
+
+## The blog
+
+- `src/blog/posts.js` lists the posts: title, summary, description, tags. The index, the page heads and the preview cards
+  all read it. The order there is the order on the page.
+- To add a post: an entry in `posts.js`, `blog/<slug>/index.html` and `src/entries/blog/<Page>.jsx` (copy another post's),
+  the text in `src/pages/blog/<Page>.jsx`, a drawing in `src/components/BlogPlates.jsx`, and a line in `PAGES` in
+  `scripts/check_site.py`. Then draw its card: `npm run build && python3 brand/render.py blog && npm run build`.
+- A claim goes in `<Claim by={<Receipt …/>}>`, which puts its source beside it. Code shown in a post is in
+  `src/blog/excerpts.js`, copied line for line from the repo; `…` on a line of its own marks a cut.
+- `node scripts/check_blog.mjs` fails if a quoted line or a named file is no longer in the repo. It does not read the
+  prose, so after a change to the harness read the posts again.
 
 ## Run it
 
@@ -55,7 +67,7 @@ This needs `npm install`, `google-chrome` (headless) and Pillow. It writes the i
 
 ## Check before sharing
 
-1. `npm run build`
+1. `node scripts/check_blog.mjs`, then `npm run build`
 2. `python3 scripts/check_site.py dist` (exit code 0 means every tag, icon and image is in place, and no file holds a
    local path)
 3. Publish the site, then paste a page address into the LinkedIn Post Inspector

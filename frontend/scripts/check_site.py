@@ -13,7 +13,13 @@ from urllib.parse import urlparse
 
 PAGES = ["index.html", "runs/index.html", "run/index.html", "verdict/index.html",
          "task-pack/index.html", "decisions/index.html",
-         "how-it-works/index.html", "threat-model/index.html"]
+         "how-it-works/index.html", "threat-model/index.html", "blog/index.html",
+         "blog/graded-apart/index.html",
+         "blog/nine-runs/index.html",
+         "blog/two-doors/index.html",
+         "blog/stop-before-the-call/index.html",
+         "blog/killed-and-resumed/index.html",
+         "blog/one-job-two-permissions/index.html"]
 OG_PROPS = ["og:title", "og:type", "og:description", "og:url", "og:image",
             "og:image:width", "og:image:height", "og:image:alt"]
 ICONS = {"favicon.ico": None, "icon.svg": None, "apple-touch-icon.png": (180, 180),
@@ -72,6 +78,14 @@ def check_page(dist, rel, problems, urls):
     if not head.links.get("canonical", "").strip():
         problems.append(f"{rel}: missing canonical link")
     image = head.meta.get("og:image", "")
+    if rel.startswith("blog/"):  # the blog's heads are filled in by the build, so check what came out
+        folder = rel.removesuffix("/index.html")
+        wants = {"og:type": "website" if folder == "blog" else "article"}
+        for prop in ("og:image", "twitter:image"):
+            wants[prop] = f"/og/{folder.replace('/', '-')}.png"
+        for prop, want in wants.items():
+            if not head.meta.get(prop, "").endswith(want):
+                problems.append(f"{rel}: {prop} is {head.meta.get(prop)}, expected {want}")
     if image:
         parsed = urlparse(image)
         if not (parsed.scheme in ("http", "https") and parsed.netloc):

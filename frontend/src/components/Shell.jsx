@@ -10,6 +10,7 @@ const LINKS = [
   ['task-pack', '/task-pack/', 'Task pack'],
   ['threat', '/threat-model/', 'Threat model'],
   ['decisions', '/decisions/', 'Decisions'],
+  ['blog', '/blog/', 'Blog'],
 ];
 
 export function Mark() {
