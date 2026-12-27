@@ -1,8 +1,11 @@
-# Run from the repository root, giving the image name in the _IMAGE substitution.
+# Run from the repository root, giving the image names in the _IMAGE and _SANDBOX_IMAGE substitutions.
 steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, lab/cloud/Dockerfile, --target, sandbox, -t, "${_SANDBOX_IMAGE}", .]
   - name: gcr.io/cloud-builders/docker
     args: [build, -f, lab/cloud/Dockerfile, -t, "${_IMAGE}", .]
 images:
   - "${_IMAGE}"
+  - "${_SANDBOX_IMAGE}"
 options:
   logging: CLOUD_LOGGING_ONLY # the build identity may write there (infra/main.tf), not to a log bucket

@@ -11,6 +11,9 @@ max_output_tokens = 16000
 # Set after the image is built, with its digest.
 # image = "us-central1-docker.pkg.dev/your-project-id/lab/run@sha256:..."
 
+# A second sandbox for candidate code (a pre-release feature), from its own image.
+# sandbox_image = "us-central1-docker.pkg.dev/your-project-id/lab/sandbox@sha256:..."
+
 # Your own model in place of the default; all four together.
 # model          = "openai/your-model"
 # base_url       = "https://your-gateway.example.com/v1"
