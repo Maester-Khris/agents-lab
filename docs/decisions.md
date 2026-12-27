@@ -220,3 +220,33 @@ Off by default, turned on with `--director-briefs`.
 - Open: no money is set aside for the lanes after it, the Cloud Run job passes no such flag, the public export still
   shows the pack's briefs, and no real model has seen the prompt.
 - Tested with a fake model only.
+
+## A second sandbox for candidate code, 2026-12-27
+
+Until now candidate code was kept from the job's identity and model key by bwrap alone, in the same container. The
+plan of 2026-12-22 was an identity with no roles; as found then, such an identity still gets a token. This replaces it
+with no identity at all.
+
+### Decisions
+- A Cloud Run sandbox inside the same job, not a separate service without roles. It is a pre-release feature.
+- All three paths go there: agents' commands, dev check, final check. Narrow to the first two if grading a served pack
+  does not work inside it.
+- The harness never runs as root.
+- The sandbox does not limit memory, and we say so. Per-process limits are added.
+- Claim only what an execution of the job showed.
+- bwrap stays the default. There is no silent fallback from one sandbox to the other.
+
+### What the trial showed, 2026-12-26
+- Commands there run as root with almost no capabilities, whatever the image's user. They cannot switch user or pass
+  over file permissions, so the runner opens up the folder before each command and a clean-up sandbox does after it.
+- bwrap does not nest inside it. A served final check stays in bwrap in the job's container.
+- A mount of a folder that does not exist hangs the call, so the runner checks first.
+- Environment, files, metadata server, DNS and outside addresses were not reached. Per-process limits held.
+
+### Shown in the job, 2026-12-27, no model call
+- Self-check, execution lab-run-v48v6: passed, commands in the Cloud Run sandbox, served final check in bwrap.
+- Rehearsal, execution lab-run-hjztk: three patches made by a script, graded through each sandbox. A comment failed,
+  a hand-written fix passed (gain 0.84 both ways), and a patch that serves only if it can see the check failed. The
+  served final check ran in bwrap both times, so the two differ in where the dev check ran.
+- Not shown: a model or agent using the sandbox, a final check without `serve` inside it, and whether anything
+  outlives a command in other ways than the self-check's probe.
