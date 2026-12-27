@@ -543,7 +543,7 @@ def test_the_cloud_sandbox_gets_the_commands_and_the_final_check(tmp_path, cloud
     assert [e["response"]["sandbox"] for e in log["events"]
             if e["node"] == "verifier-final" and e["step"] == "final"] == ["cloud-run"]
     # The lanes are on the shared volume; the pack and the hidden check are not.
-    assert (cloud.share / "lanes" / "local" / "alpha" / "repo").is_dir()
+    assert len(list(cloud.share.glob("lanes/*/local/alpha/repo"))) == 1
     assert not (work / "lanes").exists() and (work / "pack" / "holdout").is_dir()
     assert not list(cloud.share.rglob("score.py"))
 
@@ -568,3 +568,21 @@ def test_a_run_in_the_cloud_sandbox_cannot_be_resumed(tmp_path, cloud, capsys, f
     assert run_local.main(given, complete=FakeModel(lane_script("50\n"))) == 0
     assert not (work / "run-id.json").exists()
     assert run_local.main(["resume", str(work)], complete=FakeModel([])) == 2
+
+
+def test_a_second_run_does_not_start_from_the_first_runs_files(tmp_path, cloud):
+    source = pack(tmp_path / "pack")
+    first = argv(source, tmp_path / "one", sandbox="cloud-run")
+    assert run_local.main(first, complete=FakeModel(lane_script("50\n"))) == 0
+    changes_nothing = ["plan", {"name": "clone", "args": {}}, "done", {"name": "dev_check", "args": {}}, "nothing"]
+    second = argv(source, tmp_path / "two", sandbox="cloud-run")
+    assert run_local.main(second, complete=FakeModel(changes_nothing)) == 1
+
+
+def test_a_cloud_sandbox_that_runs_nothing_stops_before_the_run_exists(tmp_path, cloud, capsys):
+    cloud.mode(command="nothing")
+    model, work = FakeModel([]), tmp_path / "work"
+    given = argv(pack(tmp_path / "pack"), work, sandbox="cloud-run")
+    assert run_local.main(given, complete=model) == 2
+    assert "cloud-run" in capsys.readouterr().err and not model.calls and not (work / "run.json").exists()
+    assert not list(cloud.share.iterdir()) or [p.name for p in cloud.share.iterdir()] == ["lanes"]
