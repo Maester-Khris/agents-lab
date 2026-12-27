@@ -18,8 +18,8 @@ variable "sandbox_image" {
     error_message = "No single quotes."
   }
   validation {
-    condition     = var.sandbox_image == "" || var.sandbox_image != var.image
-    error_message = "Not the job's own image: it holds the example's hidden check."
+    condition     = var.sandbox_image == "" || can(regex("/sandbox@sha256:", var.sandbox_image))
+    error_message = "The image named sandbox, by digest. The job's own image holds the example's hidden check."
   }
 }
 

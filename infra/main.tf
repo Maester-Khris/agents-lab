@@ -126,7 +126,7 @@ resource "google_cloud_run_v2_job" "run" {
   name                = "lab-run"
   location            = local.region
   deletion_protection = false
-  launch_stage        = local.sandboxed ? "BETA" : null # sandboxes are a pre-release feature
+  launch_stage        = local.sandboxed ? "BETA" : "GA" # sandboxes are a pre-release feature; GA takes it back
 
   template {
     task_count = 1
