@@ -6,7 +6,7 @@ An application-agnostic harness for long-running research agents. Give it a repo
 
 A **task pack** (`task.json` in a folder) describes the job:
 
-- the goal, and an optional repo (a path, or a URL and ref)
+- the goal, and a repo: a path inside the pack folder (the minikube launcher also takes a URL and ref, which `run_local.py` and the Cloud Run job refuse)
 - protected paths the agents may not change
 - a visible dev check and a hidden final check (command, metric, direction, and optionally the service to start)
 - one to four lanes, each with a brief, and caps on time, runner requests and model calls
