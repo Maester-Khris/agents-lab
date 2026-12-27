@@ -14,6 +14,7 @@ variables {
   base_url       = ""
   in_usd_per_1m  = ""
   out_usd_per_1m = ""
+  sandbox_image  = ""
 }
 
 run "no_image_no_job" {
@@ -180,4 +181,92 @@ run "the_job_and_its_identities_are_wired_together" {
     condition     = tonumber(trimsuffix(google_cloud_run_v2_job.run[0].template[0].template[0].timeout, "s")) >= jsondecode(file("../examples/llm-chat-blocking/task.json")).caps.minutes * 60 + 300
     error_message = "the run's own deadline must end it, with a verdict, before the job is killed"
   }
+}
+
+run "without_a_sandbox_image_the_job_is_as_it_was" {
+  command = plan
+  variables {
+    image = "us-central1-docker.pkg.dev/test-project/lab/run@sha256:0000"
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].sandbox_launcher != true
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].sandboxes) == 0
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].volumes) == 0
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].volume_mounts) == 0
+      && !strcontains(google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].args[0], "--sandbox")
+    )
+    error_message = "no launcher, template or volume, and the default sandbox"
+  }
+}
+
+run "a_sandbox_image_turns_the_second_sandbox_on" {
+  command = plan
+  variables {
+    image         = "us-central1-docker.pkg.dev/test-project/lab/run@sha256:0000"
+    sandbox_image = "us-central1-docker.pkg.dev/test-project/lab/sandbox@sha256:1111"
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.run[0].launch_stage == "BETA"
+      && google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].sandbox_launcher == true
+    )
+    error_message = "the launcher is a pre-release feature"
+  }
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job.run[0].template[0].template[0].volumes) == 1
+      && google_cloud_run_v2_job.run[0].template[0].template[0].volumes[0].name == "share"
+      && google_cloud_run_v2_job.run[0].template[0].template[0].volumes[0].empty_dir[0].medium == "MEMORY"
+      && google_cloud_run_v2_job.run[0].template[0].template[0].volumes[0].empty_dir[0].size_limit == "1Gi"
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].volume_mounts) == 1
+      && google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].volume_mounts[0].name == "share"
+      && google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].volume_mounts[0].mount_path == "/share"
+    )
+    error_message = "one in-memory volume of 1 GiB at /share"
+  }
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job.run[0].template[0].template[0].sandboxes) == 1
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].sandboxes[0].templates) == 1
+      && google_cloud_run_v2_job.run[0].template[0].template[0].sandboxes[0].templates[0].name == "work"
+      && google_cloud_run_v2_job.run[0].template[0].template[0].sandboxes[0].templates[0].image == var.sandbox_image
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].sandboxes[0].templates[0].volume_mounts) == 0
+      && length(google_cloud_run_v2_job.run[0].template[0].template[0].sandboxes[0].templates[0].env) == 0
+    )
+    error_message = "one template, its own image, no mounts and no environment"
+  }
+  assert {
+    condition = (
+      length(regexall("--sandbox cloud-run", google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].args[0])) == 2
+      && startswith(
+        google_cloud_run_v2_job.run[0].template[0].template[0].containers[0].args[0],
+        "python /app/lab/cloud/selfcheck.py --sandbox cloud-run && exec python /app/lab/cloud/run_local.py ",
+      )
+    )
+    error_message = "the self-check and the run use the same sandbox"
+  }
+  assert {
+    condition     = google_project_iam_member.run_records.role == "roles/datastore.user"
+    error_message = "no role changes"
+  }
+}
+
+run "the_jobs_own_image_is_not_a_sandbox_image" {
+  command = plan
+  variables {
+    image         = "us-central1-docker.pkg.dev/test-project/lab/run@sha256:0000"
+    sandbox_image = "us-central1-docker.pkg.dev/test-project/lab/run@sha256:0000"
+  }
+  expect_failures = [var.sandbox_image]
+}
+
+run "a_quote_in_the_sandbox_image_is_refused" {
+  command = plan
+  variables {
+    sandbox_image = "x'"
+  }
+  expect_failures = [var.sandbox_image]
 }
