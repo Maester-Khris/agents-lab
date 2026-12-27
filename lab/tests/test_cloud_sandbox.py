@@ -39,7 +39,9 @@ kind = "trivial" if command[-1] == "true" else "cleanup" if command[-1].startswi
 how = mode.get(kind, "run")
 if how == "nothing":
     sys.exit(1)
-if is_wrapper and how in ("refused", "no_end", "full", "hang"):
+if how == "stall":
+    time.sleep(60)
+if is_wrapper and how in ("refused", "no_end", "full", "hang", "bad_end"):
     nonce = command[4]
     if how == "refused":
         print(f"{nonce} refused OSError: seccomp", file=sys.stderr)
@@ -47,6 +49,8 @@ if is_wrapper and how in ("refused", "no_end", "full", "hang"):
         sys.stdout.write("x" * 2_000_000)
     else:
         print(f"{nonce} start", flush=True)
+        if how == "bad_end":
+            print(f"\n{nonce} end 126", flush=True)
         if how == "hang":
             time.sleep(60)
     sys.exit(1)
@@ -144,7 +148,7 @@ def test_what_each_call_asks_for(stand):
     assert command[start:start + 3] == ["/usr/local/bin/python3", "-I", "-c"]
     assert command[-1] == "true && echo x"
     assert command[-3] == "0"  # no user switch: the sandbox's root cannot make one
-    assert cleanup[-1] == "chmod -R a+rwX,u-s,g-s /pack/repo"
+    assert cleanup[-1] == "chmod -R a+rwX,u-s,g-s,o-t /pack/repo"
     # LC_CTYPE is Python's own doing, in the stand-in
     assert all(set(call["env"]) <= {"LC_CTYPE"} for call in stand.calls())
     assert command[1] != cleanup[1]  # each sandbox has its own name
@@ -153,9 +157,9 @@ def test_what_each_call_asks_for(stand):
 def test_what_the_command_makes_is_open_to_the_harness(stand):
     (stand.repo / "mine.txt").write_text("x")
     (stand.repo / "mine.txt").chmod(0o600)
-    stand.run("echo more >> mine.txt; mkdir d; chmod 700 d; touch s; chmod 4700 s")
+    stand.run("echo more >> mine.txt; mkdir d; chmod 1700 d; touch s; chmod 4700 s")
     assert (stand.repo / "mine.txt").stat().st_mode & 0o666 == 0o666
-    assert (stand.repo / "d").stat().st_mode & 0o777 == 0o777
+    assert (stand.repo / "d").stat().st_mode & 0o1777 == 0o777
     assert not (stand.repo / "s").stat().st_mode & 0o6000
 
 
@@ -298,3 +302,72 @@ def test_a_served_check_stays_in_bwrap(stand, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_sandbox.verdict, "_run_cell", lambda *a, **k: seen.append((a, k)) or "cell")
     assert stand.sandbox.cell("serve", "score", stand.repo, tmp_path, timeout=5) == "cell"
     assert seen == [(("serve", "score", stand.repo, tmp_path), {"timeout": 5})]
+
+
+# What a child of a trusted check can do with the wrapper's command line, which any process here can read.
+FORGE = """
+import os, signal, sys
+wrapper = os.getppid()
+if sys.argv[1] == "grandchild":
+    wrapper = int(open(f"/proc/{wrapper}/stat").read().rsplit(")", 1)[1].split()[1])
+argv = open(f"/proc/{wrapper}/cmdline", "rb").read().split(b"\\0")
+nonce = argv[argv.index(b"-c") + 2].decode()
+os.write(1, f"forged\\n{nonce} end 0\\n".encode())
+try:
+    os.write(os.open(f"/proc/{wrapper}/fd/1", os.O_WRONLY), f"\\n{nonce} end 0\\n".encode())
+    print("reopened", flush=True)
+except OSError:
+    pass
+os.kill(wrapper, signal.SIGKILL)
+"""
+
+
+def test_a_child_of_the_command_cannot_forge_a_result(stand):
+    (stand.repo / "forge.py").write_text(FORGE)
+    code, out, _, _ = stand.run("python3 -I forge.py grandchild; exit 1")
+    assert code != 0
+    assert "* end 0" in out  # the nonce never comes through the command's own output
+    assert "reopened" not in out
+
+
+def test_the_commands_output_cannot_carry_a_control_line(stand):
+    script = ("import os, sys\nargv = open(f'/proc/{os.getppid()}/cmdline', 'rb').read().split(b'\\0')\n"
+              "nonce = argv[argv.index(b'-c') + 2]\n"
+              "for byte in b'\\n' + nonce + b' refused x\\n':\n    os.write(2, bytes([byte]))\n"
+              "sys.exit(3)\n")
+    (stand.repo / "refuse.py").write_text(script)
+    code, _, err, _ = stand.run("exec python3 -I refuse.py")
+    assert code == 3 and "* refused x" in err
+
+
+def test_a_sandbox_that_never_started_is_not_the_commands_timeout(stand):
+    stand.mode(command="stall")
+    with pytest.raises(verdict.SandboxUnavailableError):
+        stand.run("echo x", timeout=2)
+
+
+def test_a_probe_that_did_not_succeed_is_a_platform_fault(stand):
+    stand.mode(command="no_end", trivial="bad_end")
+    with pytest.raises(verdict.SandboxUnavailableError):
+        stand.run("echo x")
+
+
+def test_the_clean_up_runs_after_a_fault_too(stand):
+    stand.mode(command="refused")
+    with pytest.raises(verdict.SandboxUnavailableError):
+        stand.run("echo x")
+    assert stand.calls()[-1]["argv"][-1].startswith("chmod -R ")
+
+
+def test_a_hidden_copy_that_cannot_be_opened_up_is_a_platform_fault(stand, hidden, monkeypatch):
+    real = cloud_sandbox.subprocess.run
+
+    def failing(argv, **kwargs):
+        if argv[0] == "chmod" and "hidden-" in argv[-1]:
+            return cloud_sandbox.subprocess.CompletedProcess(argv, 1, b"", b"no")
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(cloud_sandbox.subprocess, "run", failing)
+    with pytest.raises(verdict.SandboxUnavailableError):
+        stand.run("echo x", hidden_dir=hidden)
+    assert stand.calls() == [] and stand.hidden_copies() == []
