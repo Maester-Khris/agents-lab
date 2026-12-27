@@ -18,7 +18,7 @@ export const POSTS = [
     page: 'NineRuns',
     date: '2026-12-26',
     title: 'What nine runs of one task broke',
-    summary: 'Seven local runs and two on Cloud Run, all on the same small chat service. One patch held only cache files. One passed after dropping the flush to disk. Most left a test or a changed setting behind.',
+    summary: 'Seven local runs and two on Cloud Run, all on the same small chat service. One patch held only cache files. One dropped the flush to disk to go faster. Most left a test or a changed setting behind.',
     description: 'Nine recorded agent runs on one example task: what failed, what passed for the wrong reason, and what changed after each.',
     stands: 'Fixes built and tested. One task and nine runs say nothing about a success rate.',
     tags: ['agents', 'grading'],
@@ -58,7 +58,7 @@ export const POSTS = [
     page: 'OneJobTwoPermissions',
     date: '2026-12-26',
     title: 'One Cloud Run job, two permissions',
-    summary: 'The whole run lives in one job whose identity may keep run records and read one secret. What we asked the platform before trusting it, and the wall that is still missing.',
+    summary: 'The whole run lives in one job whose identity may use the project’s Firestore and read one secret. What we asked the platform before trusting it, and the wall that is still missing.',
     description: 'Running agents in one Cloud Run job: two narrow grants, no retries, a self-check first, and the isolation still to build.',
     stands: 'Built, with two paid runs. Candidate code does not have its own identity yet.',
     tags: ['cloud', 'sandbox', 'cost'],
@@ -77,12 +77,18 @@ export function filterPosts(posts, query, tag) {
   });
 }
 
+/** The topic a post's tag link asks for (`?tag=`), or null if there is none by that name. */
+export function tagFrom(search) {
+  const asked = new URLSearchParams(search).get('tag');
+  return TAGS.includes(asked) ? asked : null;
+}
+
 /** What the HTML head of a blog page needs, by the page's folder; null for a page that is not the blog's. */
 export function headOf(folder) {
   if (folder === 'blog') {
     return {
       title: 'Engineering blog', type: 'website', card: 'blog',
-      description: 'How Agent Lab runs agents it does not trust: sandboxes, a hidden check, spending caps, resume and Cloud Run. Every claim links to its source.',
+      description: 'How Agent Lab runs agents it does not trust: sandboxes, a hidden check, spending caps, resume and Cloud Run. What is built, and what is not yet.',
     };
   }
   const post = POSTS.find((p) => folder === `blog/${p.slug}`);

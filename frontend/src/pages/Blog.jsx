@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Shell from '../components/Shell.jsx';
 import Plate from '../components/BlogPlates.jsx';
-import { POSTS, TAGS, filterPosts } from '../blog/posts.js';
+import { POSTS, TAGS, filterPosts, tagFrom } from '../blog/posts.js';
 import { shortDate } from '../lib/words.js';
 import '../components/Post.css';
 import './Blog.css';
@@ -10,10 +10,7 @@ export default function Blog() {
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState(null);
   // A post's tag links here with ?tag=. Read after the first render, which has to match the prerendered page.
-  useEffect(() => {
-    const asked = new URLSearchParams(window.location.search).get('tag');
-    if (TAGS.includes(asked)) setTag(asked);
-  }, []);
+  useEffect(() => setTag(tagFrom(window.location.search)), []);
   const shown = filterPosts(POSTS, query, tag);
   return (
     <Shell active="blog">
@@ -22,7 +19,7 @@ export default function Blog() {
           <h1>Engineering blog</h1>
           <div className="bx-intro">
             <p className="post-lead">How Agent Lab runs agents it does not trust: what we built, what got past it, and what is still open.</p>
-            <p>Claims carry a receipt in the margin: the test, the run, the code or the decision they come from. For the whole system in six steps, read <a href="/how-it-works/">How it works</a>.</p>
+            <p>The main claims carry a receipt in the margin: the test, the run, the code or the decision they come from. For the whole system in six steps, read <a href="/how-it-works/">How it works</a>.</p>
           </div>
         </header>
         <search className="wrap bx-find">

@@ -78,6 +78,14 @@ def check_page(dist, rel, problems, urls):
     if not head.links.get("canonical", "").strip():
         problems.append(f"{rel}: missing canonical link")
     image = head.meta.get("og:image", "")
+    if rel.startswith("blog/"):  # the blog's heads are filled in by the build, so check what came out
+        folder = rel.removesuffix("/index.html")
+        wants = {"og:type": "website" if folder == "blog" else "article"}
+        for prop in ("og:image", "twitter:image"):
+            wants[prop] = f"/og/{folder.replace('/', '-')}.png"
+        for prop, want in wants.items():
+            if not head.meta.get(prop, "").endswith(want):
+                problems.append(f"{rel}: {prop} is {head.meta.get(prop)}, expected {want}")
     if image:
         parsed = urlparse(image)
         if not (parsed.scheme in ("http", "https") and parsed.netloc):
