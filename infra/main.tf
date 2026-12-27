@@ -40,9 +40,13 @@ locals {
     "--max-output-tokens" = tostring(var.max_output_tokens)
   } : flag => value if value != "" }
 
+  # A second sandbox for candidate code, only when it has an image.
+  sandboxed = var.sandbox_image != ""
+  kind      = local.sandboxed ? " --sandbox cloud-run" : "" # both programs: the self-check probes what the run uses
+
   # The run starts only if the self-check says the sandbox holds here. Single quotes are safe: no value may hold one.
   command = join(" ", concat(
-    ["python /app/lab/cloud/selfcheck.py && exec python /app/lab/cloud/run_local.py /app/pack /tmp/work"],
+    ["python /app/lab/cloud/selfcheck.py${local.kind} && exec python /app/lab/cloud/run_local.py /app/pack /tmp/work${local.kind}"],
     ["--store firestore --run-id \"$CLOUD_RUN_EXECUTION\""],
     [for flag, value in local.flags : "${flag} '${value}'"],
   ))
@@ -122,6 +126,7 @@ resource "google_cloud_run_v2_job" "run" {
   name                = "lab-run"
   location            = local.region
   deletion_protection = false
+  launch_stage        = local.sandboxed ? "BETA" : null # sandboxes are a pre-release feature
 
   template {
     task_count = 1
@@ -129,7 +134,35 @@ resource "google_cloud_run_v2_job" "run" {
       service_account = google_service_account.run.email
       max_retries     = 0       # a retry would spend the money again
       timeout         = "3900s" # past the pack's 60 minute deadline, so a long run ends with a verdict
+      dynamic "volumes" {
+        for_each = local.sandboxed ? ["share"] : []
+        content {
+          name = volumes.value
+          empty_dir {
+            medium     = "MEMORY"
+            size_limit = "1Gi"
+          }
+        }
+      }
+      # The template has no mounts and no environment: each call mounts the one folder it needs.
+      dynamic "sandboxes" {
+        for_each = local.sandboxed ? [var.sandbox_image] : []
+        content {
+          templates {
+            name  = "work"
+            image = sandboxes.value
+          }
+        }
+      }
       containers {
+        sandbox_launcher = local.sandboxed ? true : null
+        dynamic "volume_mounts" {
+          for_each = local.sandboxed ? ["share"] : []
+          content {
+            name       = volume_mounts.value
+            mount_path = "/share"
+          }
+        }
         image   = var.image
         command = ["sh", "-c"]
         args    = [local.command]

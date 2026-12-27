@@ -9,6 +9,20 @@ variable "image" {
   description = "The built image, with its digest. While empty there is no job."
 }
 
+variable "sandbox_image" {
+  type        = string
+  default     = ""
+  description = "The sandbox's image, with its digest. While empty, candidate code runs in bwrap only."
+  validation {
+    condition     = !strcontains(var.sandbox_image, "'")
+    error_message = "No single quotes."
+  }
+  validation {
+    condition     = var.sandbox_image == "" || var.sandbox_image != var.image
+    error_message = "Not the job's own image: it holds the example's hidden check."
+  }
+}
+
 variable "model_key_env_name" {
   type        = string
   description = "Name of the variable the job reads the model key from."
