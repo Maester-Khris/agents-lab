@@ -250,3 +250,26 @@ with no identity at all.
   served final check ran in bwrap both times, so the two differ in where the dev check ran.
 - Not shown: a model or agent using the sandbox, a final check without `serve` inside it, and whether anything
   outlives a command in other ways than the self-check's probe.
+
+### The paid run, 2026-12-27
+One probe with no model call, then one paid run of the example pack. One run, one pack: it shows the path works, not
+how often it passes.
+
+- Probe, execution lab-run-fcjxh: a command in the sandbox saw neither the model key's variable name nor its value; a
+  detached writer stopped when its command ended normally; the example with `serve` removed was graded inside the Cloud
+  Run sandbox, where a comment failed and a hand-written fix passed (gain 0.83).
+- Run, execution lab-run-h4qq8: `passed`, p95 356 ms before, 55 ms after (gain 0.85; 0.10 was needed). The researchers'
+  13 commands ran in the Cloud Run sandbox. The served final check ran in bwrap, apart from the service.
+- About 12 minutes, 21 model calls, 168,579 tokens, 0.080 USD of model spend counted at the price ceiling: 0.025 for the
+  researchers, 0.056 for the director's pick. Compute cost was not measured.
+- The director's pick, in its first paid run, chose one of two patches in 36 seconds without falling back.
+
+### What it showed that needs work
+- The graded patch writes its response headers by hand and drops `Server` and `Date` (read from the patch, not run).
+  The goal says not to change what the service returns. The verdict passed: neither check looks for a missing header.
+- The pick is shown each researcher's summary cut at 1,000 characters. One researcher reported that its own version
+  failed with 32 clients at once, past the cut. The pick did see the patches. The graded patch was not checked by us at
+  that load.
+- Cloud Logging keeps each sandbox start in full, the wrapper's source and the model's command included.
+
+Not decided: whether a final check should compare headers, and whether the pick should see whole summaries.
