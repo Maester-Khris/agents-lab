@@ -1,5 +1,5 @@
 export default {
   name: 'Agent Lab',
-  url: 'https://agents-lab-teal.vercel.app',
+  url: 'https://agentslab.nknext.dev',
   repoUrl: 'https://github.com/Maester-Khris/agents-lab',
 };
